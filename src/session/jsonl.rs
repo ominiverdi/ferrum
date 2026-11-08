@@ -78,6 +78,11 @@ pub enum SessionEntry {
         timestamp_ms: u64,
         summary: String,
     },
+    Reset {
+        id: String,
+        parent_id: Option<String>,
+        timestamp_ms: u64,
+    },
     Metadata {
         id: String,
         parent_id: Option<String>,
@@ -395,6 +400,14 @@ impl JsonlSession {
             parent_id: None,
             timestamp_ms: now_ms(),
             summary: summary.to_string(),
+        })
+    }
+
+    pub fn append_reset(&mut self) -> Result<()> {
+        self.append(&SessionEntry::Reset {
+            id: Uuid::new_v4().to_string(),
+            parent_id: None,
+            timestamp_ms: now_ms(),
         })
     }
 
@@ -739,7 +752,7 @@ pub fn load_visible_history_messages_bounded(
         }
         match entry {
             SessionEntry::Message { message, .. } => messages.push(message),
-            SessionEntry::Compaction { .. } => messages.clear(),
+            SessionEntry::Compaction { .. } | SessionEntry::Reset { .. } => messages.clear(),
             SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => {}
         }
         Ok(true)
@@ -785,6 +798,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<Message>> {
                     ),
                 ));
             }
+            SessionEntry::Reset { .. } => messages.clear(),
             SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => {}
         }
         Ok(true)
@@ -813,6 +827,8 @@ pub struct SessionInfo {
     pub archived_message_count: usize,
     pub compaction_count: usize,
     pub last_compaction_timestamp_ms: Option<u64>,
+    pub reset_count: usize,
+    pub last_reset_timestamp_ms: Option<u64>,
     pub modified: SystemTime,
 }
 
@@ -820,6 +836,7 @@ pub fn latest_session_for_cwd(dir: &Path, cwd: &Path) -> Result<Option<PathBuf>>
     let sessions = list_sessions_for_cwd(dir, cwd)?;
     let is_resumable = |info: &&SessionInfo| {
         info.message_count > 0
+            || info.archived_message_count > 0
             || info.title != "(empty session)"
             || info.goal.is_some()
             || info.perf_enabled.is_some()
@@ -1011,7 +1028,7 @@ const HISTORY_SNIPPET_CHARS: usize = 240;
 pub fn search_history(path: &Path, options: HistorySearchOptions) -> Result<String> {
     let matcher = HistoryMatcher::new(&options.query, options.literal, options.ignore_case)?;
     let limit = options.limit.clamp(1, 50);
-    let archive_cutoff = latest_compaction_line(path)?.unwrap_or(0);
+    let archive_cutoff = latest_archive_boundary_line(path)?.unwrap_or(0);
     let mut out = String::new();
     let mut count = 0usize;
 
@@ -1042,7 +1059,7 @@ pub fn search_history(path: &Path, options: HistorySearchOptions) -> Result<Stri
 pub fn read_history(path: &Path, offset: usize, limit: usize) -> Result<String> {
     let offset = offset.max(1);
     let limit = limit.clamp(1, 100);
-    let archive_cutoff = latest_compaction_line(path)?.unwrap_or(0);
+    let archive_cutoff = latest_archive_boundary_line(path)?.unwrap_or(0);
     let mut out = String::new();
     let mut count = 0usize;
 
@@ -1076,10 +1093,13 @@ pub fn read_history(path: &Path, offset: usize, limit: usize) -> Result<String> 
     Ok(out)
 }
 
-fn latest_compaction_line(path: &Path) -> Result<Option<usize>> {
+fn latest_archive_boundary_line(path: &Path) -> Result<Option<usize>> {
     let mut latest = None;
     for_each_session_entry(path, |line_number, entry| {
-        if matches!(entry, SessionEntry::Compaction { .. }) {
+        if matches!(
+            entry,
+            SessionEntry::Compaction { .. } | SessionEntry::Reset { .. }
+        ) {
             latest = Some(line_number);
         }
         Ok(true)
@@ -1094,6 +1114,7 @@ fn searchable_entry_text(entry: &SessionEntry) -> Option<(&'static str, String)>
             (!text.trim().is_empty()).then_some((message_role_name(message), text))
         }
         SessionEntry::Compaction { summary, .. } => Some(("compaction", summary.clone())),
+        SessionEntry::Reset { .. } => None,
         SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => None,
     }
 }
@@ -1104,6 +1125,7 @@ fn render_history_entry(entry: &SessionEntry) -> Option<(&'static str, String)> 
             Some((message_role_name(message), message_history_text(message)))
         }
         SessionEntry::Compaction { summary, .. } => Some(("compaction", summary.clone())),
+        SessionEntry::Reset { .. } => Some(("reset", "prior conversation archived".to_string())),
         SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => None,
     }
 }
@@ -1298,6 +1320,8 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
     let mut archived_message_count = 0usize;
     let mut compaction_count = 0usize;
     let mut last_compaction_timestamp_ms = None;
+    let mut reset_count = 0usize;
+    let mut last_reset_timestamp_ms = None;
 
     for_each_session_entry_with_diagnostics(path, diagnose, false, |_, entry| {
         match entry {
@@ -1410,6 +1434,12 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 compaction_count += 1;
                 last_compaction_timestamp_ms = Some(timestamp_ms);
             }
+            SessionEntry::Reset { timestamp_ms, .. } => {
+                archived_message_count = total_message_count;
+                visible_message_count = 0;
+                reset_count += 1;
+                last_reset_timestamp_ms = Some(timestamp_ms);
+            }
         }
         Ok(true)
     })?;
@@ -1440,6 +1470,8 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
         archived_message_count,
         compaction_count,
         last_compaction_timestamp_ms,
+        reset_count,
+        last_reset_timestamp_ms,
         modified,
     }))
 }
@@ -1964,6 +1996,67 @@ mod tests {
         incomplete.file.write_all(b"{").unwrap();
         incomplete.file.flush().unwrap();
         assert!(validate_session_history_bounded(incomplete.path(), 2, 64 * 1024).is_err());
+    }
+
+    #[test]
+    fn reset_clears_visible_history_without_deleting_archived_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = JsonlSession::create(
+            temp.path().to_path_buf(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        session.append_title("Persistent title").unwrap();
+        session.append_goal("Persistent goal").unwrap();
+        session
+            .append_message(&Message::text(Role::User, "old context"))
+            .unwrap();
+        session.append_compaction("summary checkpoint").unwrap();
+        session
+            .append_message(&Message::text(Role::Assistant, "middle context"))
+            .unwrap();
+        session.append_reset().unwrap();
+
+        assert!(load_messages(session.path()).unwrap().is_empty());
+        assert!(
+            load_visible_history_messages_bounded(session.path(), 7, 64 * 1024)
+                .unwrap()
+                .is_empty()
+        );
+        let info = session_info(session.path()).unwrap().unwrap();
+        assert_eq!(info.title, "Persistent title");
+        assert_eq!(info.goal.as_deref(), Some("Persistent goal"));
+        assert_eq!(info.message_count, 0);
+        assert_eq!(info.archived_message_count, 2);
+        assert_eq!(info.compaction_count, 1);
+        assert_eq!(info.reset_count, 1);
+        assert!(info.last_reset_timestamp_ms.is_some());
+
+        let matches = search_history(
+            session.path(),
+            HistorySearchOptions {
+                query: "middle context".to_string(),
+                literal: true,
+                ignore_case: true,
+                limit: 10,
+            },
+        )
+        .unwrap();
+        assert!(matches.contains("archived assistant: middle context"));
+        let history = read_history(session.path(), 1, 100).unwrap();
+        assert!(history.contains("active reset:\n  prior conversation archived"));
+
+        session
+            .append_message(&Message::text(Role::User, "new context"))
+            .unwrap();
+        let messages = load_messages(session.path()).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text_content(), "new context");
     }
 
     #[test]

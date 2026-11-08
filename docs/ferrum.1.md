@@ -173,17 +173,20 @@ Common slash commands:
 **/session all**
 : Include print, ACP, and legacy sessions. Selecting one marks it interactive.
 
-**/session new**
-: Start a new session.
+**/session new** [TITLE...]
+: Start a new session and optionally set its title before switching.
 
 **/session delete**
 : Open an interactive session deletion picker.
 
 **/session info**
-: Show detailed current-session information.
+: Show detailed current-session information, including reset boundaries.
 
-**/new**
-: Start a new session. This is the short alias for **/session new**.
+**/session reset**
+: Archive prior conversation behind a durable reset boundary while preserving session identity and metadata. The next request has no prior-conversation tokens; immutable context remains and provider-side caches are not deleted.
+
+**/new** [TITLE...]
+: Start a new session and optionally set its title. This is the short alias for **/session new**.
 
 **/title** TEXT
 : Set session title.
@@ -352,23 +355,24 @@ configuration directory.
 
 ## Release binary
 
-Download the release tarball from Codeberg, extract it, and install the binary and man page:
+Release binaries support Linux on x86_64 and 64-bit ARM. Download the matching tarball from Codeberg, verify it, and install the binary and man page:
 
 ```sh
-curl -L https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz | tar xz
-sudo install -Dm755 ferrum-v0.7.13-x86_64-unknown-linux-gnu/ferrum /usr/local/bin/ferrum
-sudo install -Dm644 ferrum-v0.7.13-x86_64-unknown-linux-gnu/docs/ferrum.1 /usr/local/share/man/man1/ferrum.1
+case "$(uname -m)" in
+  x86_64) target=x86_64-unknown-linux-gnu ;;
+  aarch64|arm64) target=aarch64-unknown-linux-gnu ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+archive="ferrum-v0.7.14-${target}.tar.gz"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}.sha256"
+sha256sum -c "${archive}.sha256"
+tar xzf "$archive"
+sudo install -Dm755 "${archive%.tar.gz}/ferrum" /usr/local/bin/ferrum
+sudo install -Dm644 "${archive%.tar.gz}/docs/ferrum.1" /usr/local/share/man/man1/ferrum.1
 sudo mandb 2>/dev/null || true
 ferrum --help
 man ferrum
-```
-
-Optional checksum verification:
-
-```sh
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
 ## From source

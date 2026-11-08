@@ -2,7 +2,7 @@
 
 ## Summary
 
-Ferrum is a Linux-only, Rust-native coding agent. It is inspired by Pi's useful agent-harness ideas, but it is not a compatibility port.
+Ferrum is a Linux-only, Rust-native coding agent. Release binaries support x86_64 and 64-bit ARM (`aarch64-unknown-linux-gnu`). It is inspired by Pi's useful agent-harness ideas, but it is not a compatibility port.
 
 The target is a small, predictable daily-driver CLI agent for local coding work.
 
@@ -72,10 +72,11 @@ Slash commands:
 - `/version`
 - `/session`
 - `/session all`
-- `/session new`
+- `/session new [title...]`
 - `/session delete`
 - `/session info`
-- `/new`
+- `/session reset`
+- `/new [title...]`
 - `/title [text]`
 - `/goal [text|clear]`
 - `/model [name]`
@@ -113,9 +114,10 @@ Session resume:
 - `/session` provides a numbered picker for interactive sessions in the current directory.
 - `/session all` also shows print, ACP, and legacy sessions; selecting one marks it interactive.
 - `/session delete` provides a deletion picker for interactive sessions.
-- `/session new` starts a fresh session.
-- `/session info` reports detailed current-session state.
-- `/new` is the short alias for `/session new`.
+- `/session new` starts a fresh session; trailing free text sets its title before the switch.
+- `/session info` reports detailed current-session state, including durable reset boundaries.
+- `/session reset` archives prior messages behind a durable JSONL boundary while preserving session identity and metadata. The next request has no prior-conversation tokens, but immutable context remains and provider-side caches are not deleted.
+- `/new [title...]` is the short alias for `/session new [title...]`.
 - `/model` and `/provider` provide numbered pickers when used without an argument; explicit arguments select directly.
 - `/model` queries the active provider before opening its picker and caches the returned model IDs for argument completion.
 - `/provider` includes a `providerless` entry when configured model aliases omit `provider`; selecting it opens those aliases in a nested picker.

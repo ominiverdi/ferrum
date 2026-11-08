@@ -170,6 +170,9 @@ impl Hinter for FerrumLineHelper {
         if command == "/palette" {
             return Some(" <name>  (/palettes to list)".to_string());
         }
+        if command == "/session new" {
+            return Some(" <title>".to_string());
+        }
         if let Some(prefix) = command.strip_prefix("/palette ") {
             if prefix.split_whitespace().count() > 1 {
                 return None;
@@ -291,7 +294,8 @@ impl FerrumLineHelper {
         let mut command_hints = HashMap::new();
         command_hints.insert("/image", " <path>");
         command_hints.insert("/paste-image", "");
-        command_hints.insert("/session", " [all|new|delete|info]");
+        command_hints.insert("/session", " [all|new <title>|delete|info|reset]");
+        command_hints.insert("/new", " <title>");
         command_hints.insert("/goal", " <text>|clear");
         command_hints.insert("/colors", " auto|on|off");
         command_hints.insert("/palette", " <name>  (/palettes to list)");
@@ -445,7 +449,7 @@ fn palette_command_words(config: &Config) -> Vec<String> {
 }
 
 fn session_words() -> &'static [&'static str] {
-    &["all", "new", "delete", "info"]
+    &["all", "new", "delete", "info", "reset"]
 }
 
 fn login_provider_words() -> &'static [&'static str] {
@@ -1548,7 +1552,7 @@ fn runtime_context(config: &Config, cwd: &Path) -> Result<String> {
 }
 
 fn default_system_prompt_template() -> &'static str {
-    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new\n- /session delete\n- /session info\n- /new\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
+    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
 }
 
 fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) -> String {
@@ -4343,6 +4347,10 @@ impl AgentSession {
                     .last_compaction_timestamp_ms
                     .map(format_timestamp_ms)
                     .unwrap_or_else(|| "none".to_string());
+                let last_reset = info
+                    .last_reset_timestamp_ms
+                    .map(format_timestamp_ms)
+                    .unwrap_or_else(|| "none".to_string());
                 let mut lines = vec![
                     format!(
                         "path: {}",
@@ -4352,6 +4360,8 @@ impl AgentSession {
                     format!("archived_messages: {}", info.archived_message_count),
                     format!("compactions: {}", info.compaction_count),
                     format!("last_compaction: {last_compaction}"),
+                    format!("resets: {}", info.reset_count),
+                    format!("last_reset: {last_reset}"),
                     format!("chars: {}", stats.chars),
                     format!("context_tokens: {}", stats.estimated_tokens),
                     format!("context_source: {}", stats.context_source.as_str()),
@@ -4600,6 +4610,7 @@ impl AgentSession {
                 })
                 .filter(|session| {
                     session.message_count > 0
+                        || session.archived_message_count > 0
                         || session.path == *self.session.path()
                         || session.title != "(empty session)"
                         || session.goal.is_some()
@@ -4652,15 +4663,33 @@ impl AgentSession {
         Ok(())
     }
 
-    fn new_session(&mut self, config: &Config) -> Result<()> {
+    fn new_session(&mut self, config: &Config, title: Option<&str>) -> Result<()> {
         let mut next = Self::new(config)?;
         if !next.perf_enabled || next.perf_enabled != self.perf_enabled {
             next.set_perf_enabled(self.perf_enabled)?;
+        }
+        if let Some(title) = title.map(str::trim).filter(|title| !title.is_empty()) {
+            next.session.append_title(title)?;
         }
         self.checkpoint_session()?;
         println!("started new session {}", next.session.path().display());
         *self = next;
         print_current_session_context(self, false)?;
+        Ok(())
+    }
+
+    fn reset_session(&mut self, config: &Config) -> Result<()> {
+        let immutable_messages = immutable_system_messages(config, &self.cwd, &self.skills)?;
+        self.session.append_reset()?;
+        self.messages = immutable_messages;
+        self.pending_images.clear();
+        self.last_session_list.clear();
+        self.last_context_warning_bucket = None;
+        self.last_performance = None;
+        self.pending_cache_reset = Some(providers::CacheResetReason::SessionReset);
+        println!(
+            "session reset: prior conversation archived; next request starts with 0 prior-conversation tokens"
+        );
         Ok(())
     }
 
@@ -5890,6 +5919,7 @@ mod context_pressure_tests {
         assert_completion(&helper, &ctx, "/session a", "all");
         assert_completion(&helper, &ctx, "/session i", "info");
         assert_completion(&helper, &ctx, "/session n", "new");
+        assert_completion(&helper, &ctx, "/session r", "reset");
 
         let escaped = " /session d";
         let (start, candidates) = helper.complete(escaped, escaped.len(), &ctx).unwrap();
@@ -6115,7 +6145,15 @@ mod context_pressure_tests {
 
         assert_eq!(
             helper.hint("/session", "/session".len(), &ctx),
-            Some(" [all|new|delete|info]".to_string())
+            Some(" [all|new <title>|delete|info|reset]".to_string())
+        );
+        assert_eq!(
+            helper.hint("/session new", "/session new".len(), &ctx),
+            Some(" <title>".to_string())
+        );
+        assert_eq!(
+            helper.hint("/new", "/new".len(), &ctx),
+            Some(" <title>".to_string())
         );
         assert_eq!(helper.hint("/session ", "/session ".len(), &ctx), None);
         assert_eq!(
@@ -6362,10 +6400,11 @@ mod context_pressure_tests {
             "/login",
             "/session",
             "/session all",
-            "/session new",
+            "/session new [title...]",
             "/session delete",
             "/session info",
-            "/new",
+            "/session reset",
+            "/new [title...]",
             "/title [text]",
             "/goal [text|clear]",
             "/skill <name> [args]",
@@ -8201,6 +8240,126 @@ mod context_pressure_tests {
                 .unwrap()
                 .mode,
             Some(SessionMode::Interactive)
+        );
+    }
+
+    #[test]
+    fn new_commands_accept_a_multiword_title() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = test_config(temp.path().to_path_buf());
+        let mut state = AgentSession::new(&config).unwrap();
+        let previous = state.session.path().clone();
+
+        handle_command(
+            "/session new Investigate cache metrics",
+            &mut config,
+            &mut state,
+        )
+        .unwrap();
+
+        assert_ne!(state.session.path(), &previous);
+        assert_eq!(
+            session::jsonl::session_info(state.session.path())
+                .unwrap()
+                .unwrap()
+                .title,
+            "Investigate cache metrics"
+        );
+
+        let session_new_path = state.session.path().clone();
+        handle_command("/new Shortcut title", &mut config, &mut state).unwrap();
+        assert_ne!(state.session.path(), &session_new_path);
+        assert_eq!(
+            session::jsonl::session_info(state.session.path())
+                .unwrap()
+                .unwrap()
+                .title,
+            "Shortcut title"
+        );
+    }
+
+    #[test]
+    fn session_reset_archives_conversation_and_preserves_identity_and_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = test_config(temp.path().to_path_buf());
+        let mut state = AgentSession::new(&config).unwrap();
+        let path = state.session.path().clone();
+        state.set_title("Reset in place").unwrap();
+        state.session.append_goal("Keep this goal").unwrap();
+        state.set_perf_enabled(true).unwrap();
+        for message in [
+            messages::Message::text(messages::Role::User, "old user marker"),
+            messages::Message::text(messages::Role::Assistant, "old assistant marker"),
+        ] {
+            state.session.append_message(&message).unwrap();
+            state.messages.push(message);
+        }
+        state.pending_images.push(messages::ContentBlock::Text {
+            text: "pending".into(),
+        });
+        state.last_context_warning_bucket = Some(90);
+
+        let action = handle_command("/session reset", &mut config, &mut state).unwrap();
+
+        assert!(matches!(action, CommandAction::Continue));
+        assert_eq!(state.session.path(), &path);
+        assert!(
+            state
+                .messages
+                .iter()
+                .all(|message| matches!(message.role, messages::Role::System))
+        );
+        assert!(state.pending_images.is_empty());
+        assert_eq!(state.last_context_warning_bucket, None);
+        assert_eq!(
+            state.pending_cache_reset,
+            Some(providers::CacheResetReason::SessionReset)
+        );
+        assert!(state.last_performance.is_none());
+        assert!(session::jsonl::load_messages(&path).unwrap().is_empty());
+
+        let info = session::jsonl::session_info(&path).unwrap().unwrap();
+        assert_eq!(info.title, "Reset in place");
+        assert_eq!(info.goal.as_deref(), Some("Keep this goal"));
+        assert_eq!(info.perf_enabled, Some(true));
+        assert!(state.perf_enabled);
+        assert_eq!(info.message_count, 0);
+        assert_eq!(info.archived_message_count, 2);
+        assert_eq!(info.reset_count, 1);
+        assert!(info.last_reset_timestamp_ms.is_some());
+
+        let history = session::jsonl::search_history(
+            &path,
+            session::jsonl::HistorySearchOptions {
+                query: "old user marker".to_string(),
+                literal: true,
+                ignore_case: true,
+                limit: 10,
+            },
+        )
+        .unwrap();
+        assert!(history.contains("archived user: old user marker"));
+        assert!(
+            session::jsonl::read_history(&path, 1, 100)
+                .unwrap()
+                .contains("active reset:\n  prior conversation archived")
+        );
+
+        let resumed = AgentSession::open_session(&config, path).unwrap();
+        assert!(resumed.perf_enabled);
+        assert!(
+            resumed
+                .messages
+                .iter()
+                .all(|message| matches!(message.role, messages::Role::System))
+        );
+        assert!(handle_command("/session reset now", &mut config, &mut state).is_err());
+        assert_eq!(
+            session::jsonl::session_info(state.session.path())
+                .unwrap()
+                .unwrap()
+                .reset_count,
+            1
         );
     }
 
@@ -10182,12 +10341,13 @@ fn handle_command(
             println!("  /version              show Ferrum version");
             println!("  /session              choose an interactive session");
             println!("  /session all          choose from all session modes");
-            println!("  /session new          start a new session");
+            println!("  /session new [title]  start and optionally title a new session");
             println!("  /session delete       delete session via picker");
             println!("  /session info         show session path/status/size");
+            println!("  /session reset        clear prior conversation from active context");
             println!("  /title [text]         show or set session title");
             println!("  /goal [text|clear]    show, set, or clear the session goal note");
-            println!("  /new                  start a new session");
+            println!("  /new [title]          short form of /session new [title]");
             println!("  /skills               list available skills");
             println!("  /skill <name> [args]  load a skill into context");
             println!("  /skill:<name> [args]  load a skill into context");
@@ -10229,14 +10389,23 @@ fn handle_command(
         }
         "/session" => {
             let subcommand = parts.next();
-            if let Some(extra) = parts.next() {
-                anyhow::bail!("usage: /session [all|new|delete|info], got extra argument: {extra}");
-            }
+            let new_title = if subcommand == Some("new") {
+                let title = parts.collect::<Vec<_>>().join(" ");
+                (!title.trim().is_empty()).then_some(title)
+            } else {
+                if let Some(extra) = parts.next() {
+                    anyhow::bail!(
+                        "usage: /session [all|new [title...]|delete|info|reset], got extra argument: {extra}"
+                    );
+                }
+                None
+            };
             match subcommand {
                 None => state.pick_session(config, false)?,
                 Some("all") => state.pick_session(config, true)?,
-                Some("new") => state.new_session(config)?,
+                Some("new") => state.new_session(config, new_title.as_deref())?,
                 Some("delete") => state.delete_session_picker(config)?,
+                Some("reset") => state.reset_session(config)?,
                 Some("info") => {
                     println!(
                         "path: {}",
@@ -10256,6 +10425,12 @@ fn handle_command(
                         println!("last_compaction: {}", format_timestamp_ms(timestamp));
                     } else {
                         println!("last_compaction: none");
+                    }
+                    println!("resets: {}", info.reset_count);
+                    if let Some(timestamp) = info.last_reset_timestamp_ms {
+                        println!("last_reset: {}", format_timestamp_ms(timestamp));
+                    } else {
+                        println!("last_reset: none");
                     }
                     println!(
                         "goal: {}",
@@ -10294,7 +10469,7 @@ fn handle_command(
                     );
                 }
                 Some(other) => anyhow::bail!(
-                    "unknown /session subcommand: {other}. Use /session, /session all, /session new, /session delete, or /session info"
+                    "unknown /session subcommand: {other}. Use /session, /session all, /session new [title...], /session delete, /session info, or /session reset"
                 ),
             }
             Ok(CommandAction::Continue)
@@ -10333,10 +10508,8 @@ fn handle_command(
             Ok(CommandAction::Continue)
         }
         "/new" => {
-            if let Some(extra) = parts.next() {
-                anyhow::bail!("usage: /new, got extra argument: {extra}");
-            }
-            state.new_session(config)?;
+            let title = parts.collect::<Vec<_>>().join(" ");
+            state.new_session(config, (!title.trim().is_empty()).then_some(title.as_str()))?;
             Ok(CommandAction::Continue)
         }
         "/skills" => {

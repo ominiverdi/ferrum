@@ -93,6 +93,7 @@ impl ToolChoice {
 pub enum CacheResetReason {
     Compaction,
     RuntimeContextChanged,
+    SessionReset,
     SessionResume,
 }
 
@@ -101,6 +102,7 @@ impl CacheResetReason {
         match self {
             Self::Compaction => "compaction",
             Self::RuntimeContextChanged => "runtime-context-changed",
+            Self::SessionReset => "session-reset",
             Self::SessionResume => "session-resume",
         }
     }

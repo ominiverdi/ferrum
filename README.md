@@ -37,31 +37,27 @@ GitHub mirror and backup binary releases: https://github.com/ominiverdi/ferrum
 
 ### Linux binary
 
-Download the latest release asset from Codeberg.
+Release binaries support Linux on x86_64 and 64-bit ARM. Download the matching asset from Codeberg:
 
 ```bash
-curl -L https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz | tar xz
-sudo install -Dm755 ferrum-v0.7.13-x86_64-unknown-linux-gnu/ferrum /usr/local/bin/ferrum
-sudo install -Dm644 ferrum-v0.7.13-x86_64-unknown-linux-gnu/docs/ferrum.1 /usr/local/share/man/man1/ferrum.1
+case "$(uname -m)" in
+  x86_64) target=x86_64-unknown-linux-gnu ;;
+  aarch64|arm64) target=aarch64-unknown-linux-gnu ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+archive="ferrum-v0.7.14-${target}.tar.gz"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}.sha256"
+sha256sum -c "${archive}.sha256"
+tar xzf "$archive"
+sudo install -Dm755 "${archive%.tar.gz}/ferrum" /usr/local/bin/ferrum
+sudo install -Dm644 "${archive%.tar.gz}/docs/ferrum.1" /usr/local/share/man/man1/ferrum.1
 sudo mandb 2>/dev/null || true
 ferrum --help
 man ferrum
 ```
 
-Optional checksum verification:
-
-```bash
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
-```
-
-Debian and RPM packages are also available on the release page:
-
-```bash
-sudo apt install ./ferrum_0.7.13_amd64.deb
-sudo dnf install ./ferrum-0.7.13-1.x86_64.rpm
-```
+Debian and RPM packages for both architectures are also available on the release page. Their architecture names are `amd64`/`arm64` for Debian and `x86_64`/`aarch64` for RPM.
 
 ### From source
 
@@ -249,12 +245,13 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /version
 /session
 /session all
-/session new
+/session new [title...]
 /session delete
 /session info
+/session reset
 /title [text]
 /goal [text|clear]
-/new
+/new [title...]
 /model [name]
 /login <provider>
 /usage [day|week|month]
@@ -276,7 +273,7 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /exit
 ```
 
-`/session` shows interactive sessions; `/session all` includes print, ACP, and legacy sessions; `/session delete` opens the deletion picker; and `/session info` shows detailed current-session diagnostics. `/new` and `/session new` both start a fresh session. Selecting a non-interactive or legacy session marks it interactive. `/model`, `/provider`, and `/palettes` open numbered, searchable pickers. When configured model aliases omit `provider`, `/provider` includes a `providerless` entry that opens those aliases. `/thinking`, `/safety`, `/diff`, and `/colors` also open pickers when used without an argument. Use Up/Down to move the highlight and Enter to select it. Typing a displayed number on its own selects that item without filtering, while any other text filters labels and descriptions live; press Esc to return to the prompt without changing state. Explicit arguments such as `/model gpt-5` remain available for direct selection.
+`/session` shows interactive sessions; `/session all` includes print, ACP, and legacy sessions; `/session delete` opens the deletion picker; and `/session info` shows detailed current-session diagnostics. `/new` and `/session new` both start a fresh session; `/new <title>` and `/session new <title>` create and title it in one command. `/session reset` archives the current conversation behind a durable JSONL boundary while preserving the same session identity, title, goal, and preferences. The next request has zero prior-conversation tokens, although immutable system/tool context remains and provider-side caches are not deleted. Selecting a non-interactive or legacy session marks it interactive. `/model`, `/provider`, and `/palettes` open numbered, searchable pickers. When configured model aliases omit `provider`, `/provider` includes a `providerless` entry that opens those aliases. `/thinking`, `/safety`, `/diff`, and `/colors` also open pickers when used without an argument. Use Up/Down to move the highlight and Enter to select it. Typing a displayed number on its own selects that item without filtering, while any other text filters labels and descriptions live; press Esc to return to the prompt without changing state. Explicit arguments such as `/model gpt-5` remain available for direct selection.
 
 `/goal` shows one session-scoped note, `/goal <text>` replaces it, and `/goal clear` removes it. The note is limited to 4096 bytes, persists with the session, and does not trigger model work.
 

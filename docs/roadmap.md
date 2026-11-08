@@ -19,7 +19,7 @@ Ferrum is an early Linux-native Rust coding agent. This roadmap tracks shipped w
 - MCP stdio tool bridge.
 - Image input via CLI, `/image`, and `/paste-image`.
 - Terminal image previews when supported.
-- Local release and validation workflows.
+- Local release and validation workflows for x86_64 and 64-bit ARM Linux.
 
 ### v0.4: Providers, live models, skills
 - Config-backed provider registry with `[providers.<name>]`.

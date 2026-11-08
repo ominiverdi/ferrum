@@ -1,5 +1,7 @@
 /target/
 /dist/
+/dist-*/
+/.ferrum-dist-*/
 *.tmp
 *.log
 .env

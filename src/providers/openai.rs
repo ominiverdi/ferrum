@@ -4358,7 +4358,7 @@ data: {"type":"response.completed","response":{"output":[]}}
     }
 
     #[test]
-    fn cache_diagnostics_classify_compaction_as_expected_reset() {
+    fn cache_diagnostics_classify_expected_resets() {
         let key = [9u8; 32];
         let before = cache_diagnostic_manifest(
             &key,
@@ -4378,22 +4378,34 @@ data: {"type":"response.completed","response":{"output":[]}}
             &[],
         )
         .unwrap();
-        let output = format_cache_diagnostics(
-            CacheDiagnosticContext {
-                scope: [2u8; 32],
-                request: 3,
-                expected_reset: Some(super::super::CacheResetReason::Compaction),
-            },
-            Some(&before),
-            &after,
-        )
-        .join("\n");
 
-        assert!(output.contains("comparison=expected-reset"), "{output}");
-        assert!(output.contains("expected_reason=compaction"), "{output}");
-        assert!(output.contains("first_changed=leading-system"), "{output}");
-        assert!(!output.contains("before"));
-        assert!(!output.contains("after"));
+        for (reason, expected_reason) in [
+            (super::super::CacheResetReason::Compaction, "compaction"),
+            (
+                super::super::CacheResetReason::SessionReset,
+                "session-reset",
+            ),
+        ] {
+            let output = format_cache_diagnostics(
+                CacheDiagnosticContext {
+                    scope: [2u8; 32],
+                    request: 3,
+                    expected_reset: Some(reason),
+                },
+                Some(&before),
+                &after,
+            )
+            .join("\n");
+
+            assert!(output.contains("comparison=expected-reset"), "{output}");
+            assert!(
+                output.contains(&format!("expected_reason={expected_reason}")),
+                "{output}"
+            );
+            assert!(output.contains("first_changed=leading-system"), "{output}");
+            assert!(!output.contains("before"));
+            assert!(!output.contains("after"));
+        }
     }
 
     #[test]

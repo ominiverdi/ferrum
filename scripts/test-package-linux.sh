@@ -61,6 +61,57 @@ fi
   exit 1
 }
 
+outside_output="$temp/outside-output"
+mkdir -p "$outside_output"
+printf 'keep\n' > "$outside_output/sentinel"
+if FERRUM_PACKAGE_ALLOW_DIRTY=1 FERRUM_PACKAGE_DIST_DIR="$outside_output" \
+  PACKAGE_CONTAINER_RUNTIME="$temp/failing-runtime" \
+  "$partial_repo/scripts/package-linux.sh" v0.1.0 \
+  > "$temp/outside.out" 2> "$temp/outside.err"; then
+  echo "package-linux.sh accepted an output directory outside the repository" >&2
+  exit 1
+fi
+grep -Fq 'package output directory must be inside' "$temp/outside.err"
+grep -Fq 'keep' "$outside_output/sentinel"
+
+output_target="$partial_repo/output-target"
+output_link="$partial_repo/output-link"
+mkdir -p "$output_target"
+ln -s "$output_target" "$output_link"
+if FERRUM_PACKAGE_ALLOW_DIRTY=1 FERRUM_PACKAGE_DIST_DIR=output-link \
+  PACKAGE_CONTAINER_RUNTIME="$temp/failing-runtime" \
+  "$partial_repo/scripts/package-linux.sh" v0.1.0 \
+  > "$temp/symlink.out" 2> "$temp/symlink.err"; then
+  echo "package-linux.sh accepted a symlink output directory" >&2
+  exit 1
+fi
+grep -Fq 'unsafe package output directory' "$temp/symlink.err"
+test -L "$output_link"
+
+fake_bin="$temp/fake-bin"
+mkdir -p "$fake_bin"
+for command in awk cut dirname git head mkdir realpath rm sed sha256sum; do
+  ln -s "$(command -v "$command")" "$fake_bin/$command"
+done
+mkdir -p "$partial_repo/dist-aarch64"
+printf 'plausible stale asset\n' > "$partial_repo/dist-aarch64/ferrum-v0.1.0.tar.gz"
+if PATH="$fake_bin" FERRUM_PACKAGE_ALLOW_DIRTY=1 \
+  FERRUM_PACKAGE_DIST_DIR=dist-aarch64 \
+  PACKAGE_CONTAINER_RUNTIME="$temp/failing-runtime" \
+  /bin/bash "$partial_repo/scripts/package-linux.sh" v0.1.0 \
+  > "$temp/no-cargo.out" 2> "$temp/no-cargo.err"; then
+  echo "package-linux.sh succeeded with no Cargo and a failing builder" >&2
+  exit 1
+fi
+[[ ! -e "$partial_repo/dist-aarch64" ]] || {
+  echo "failed custom-output packaging left a plausible asset directory" >&2
+  exit 1
+}
+if grep -Fq 'cargo: command not found' "$temp/no-cargo.err"; then
+  echo "package-linux.sh still requires Cargo on the packaging host" >&2
+  exit 1
+fi
+
 before="$(sha256sum "$root/Cargo.toml" | cut -d' ' -f1)"
 bash -n "$root/scripts/package-linux.sh" "$root/scripts/package-linux-inner.sh"
 after="$(sha256sum "$root/Cargo.toml" | cut -d' ' -f1)"
@@ -69,7 +120,11 @@ after="$(sha256sum "$root/Cargo.toml" | cut -d' ' -f1)"
 grep -Fq 'cargo build --locked --release' "$root/scripts/package-linux-inner.sh"
 grep -Fq 'dpkg-shlibdeps' "$root/scripts/package-linux-inner.sh"
 grep -Fq -- '--auto-req builtin' "$root/scripts/package-linux-inner.sh"
-grep -Fq 'mv -T -- "$stage" "$root/dist"' "$root/scripts/package-linux.sh"
+grep -Fq 'mv -T -- "$stage" "$dist_dir"' "$root/scripts/package-linux.sh"
+grep -Fq 'FERRUM_PACKAGE_DIST_DIR' "$root/scripts/package-linux.sh"
+grep -Fq 'aarch64-unknown-linux-gnu' "$root/scripts/package-linux-inner.sh"
+grep -Fq 'deb_arch="arm64"' "$root/scripts/package-linux-inner.sh"
+grep -Fq 'rpm_arch="aarch64"' "$root/scripts/package-linux-inner.sh"
 grep -Eq '^FROM .+@sha256:[0-9a-f]{64}$' "$root/packaging/linux/Dockerfile"
 grep -Fq 'snapshot.debian.org' "$root/packaging/linux/Dockerfile"
 

@@ -237,17 +237,23 @@ the prompt without switching.
 Include print, ACP, and legacy sessions.
 Selecting one marks it interactive.
 .TP
-\f[B]/session new\f[R]
-Start a new session.
+\f[B]/session new\f[R] [TITLE\&...]
+Start a new session and optionally set its title before switching.
 .TP
 \f[B]/session delete\f[R]
 Open an interactive session deletion picker.
 .TP
 \f[B]/session info\f[R]
-Show detailed current-session information.
+Show detailed current-session information, including reset boundaries.
 .TP
-\f[B]/new\f[R]
-Start a new session.
+\f[B]/session reset\f[R]
+Archive prior conversation behind a durable reset boundary while
+preserving session identity and metadata.
+The next request has no prior-conversation tokens; immutable context
+remains and provider-side caches are not deleted.
+.TP
+\f[B]/new\f[R] [TITLE\&...]
+Start a new session and optionally set its title.
 This is the short alias for \f[B]/session new\f[R].
 .TP
 \f[B]/title\f[R] TEXT
@@ -471,27 +477,27 @@ tree and configuration directory.
 .SH INSTALLATION
 .SS Release binary
 .PP
-Download the release tarball from Codeberg, extract it, and install the
+Release binaries support Linux on x86_64 and 64-bit ARM.
+Download the matching tarball from Codeberg, verify it, and install the
 binary and man page:
 .IP
 .nf
 \f[C]
-curl -L https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz | tar xz
-sudo install -Dm755 ferrum-v0.7.13-x86_64-unknown-linux-gnu/ferrum /usr/local/bin/ferrum
-sudo install -Dm644 ferrum-v0.7.13-x86_64-unknown-linux-gnu/docs/ferrum.1 /usr/local/share/man/man1/ferrum.1
+case \[dq]$(uname -m)\[dq] in
+  x86_64) target=x86_64-unknown-linux-gnu ;;
+  aarch64|arm64) target=aarch64-unknown-linux-gnu ;;
+  *) echo \[dq]unsupported architecture: $(uname -m)\[dq] >&2; exit 1 ;;
+esac
+archive=\[dq]ferrum-v0.7.14-${target}.tar.gz\[dq]
+curl -LO \[dq]https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}\[dq]
+curl -LO \[dq]https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.14/${archive}.sha256\[dq]
+sha256sum -c \[dq]${archive}.sha256\[dq]
+tar xzf \[dq]$archive\[dq]
+sudo install -Dm755 \[dq]${archive%.tar.gz}/ferrum\[dq] /usr/local/bin/ferrum
+sudo install -Dm644 \[dq]${archive%.tar.gz}/docs/ferrum.1\[dq] /usr/local/share/man/man1/ferrum.1
 sudo mandb 2>/dev/null || true
 ferrum --help
 man ferrum
-\f[R]
-.fi
-.PP
-Optional checksum verification:
-.IP
-.nf
-\f[C]
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.13/ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c ferrum-v0.7.13-x86_64-unknown-linux-gnu.tar.gz.sha256
 \f[R]
 .fi
 .SS From source

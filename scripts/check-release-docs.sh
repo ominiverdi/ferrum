@@ -32,6 +32,12 @@ expected=(
   "ferrum_${version#v}_amd64.deb.sha256"
   "ferrum-${version#v}-1.x86_64.rpm"
   "ferrum-${version#v}-1.x86_64.rpm.sha256"
+  "ferrum-${version}-aarch64-unknown-linux-gnu.tar.gz"
+  "ferrum-${version}-aarch64-unknown-linux-gnu.tar.gz.sha256"
+  "ferrum_${version#v}_arm64.deb"
+  "ferrum_${version#v}_arm64.deb.sha256"
+  "ferrum-${version#v}-1.aarch64.rpm"
+  "ferrum-${version#v}-1.aarch64.rpm.sha256"
 )
 for asset in "${expected[@]}"; do
   if ! grep -Fq "$asset" docs/release.md; then
