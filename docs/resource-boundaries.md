@@ -44,8 +44,9 @@ changes; it is not a directory sandbox.
   retained session accepts at most 32 images and 64 MiB decoded / corresponding base64
   bytes. A multi-image attachment commits only after every image and the aggregate pass.
 - Clipboard helpers have a 5-second deadline and a 10 MiB + 1 output cap. Preview helpers
-  consume a private copy of validated bytes, have a 10-second deadline, and have a 2 MiB
-  output cap.
+  consume a private copy of validated bytes, have a 10-second deadline, and have a 16 MiB
+  output cap. The interactive `show_image` tool returns only text metadata to model context;
+  its validated image bytes remain transient and are not persisted.
 - Native `read` consumes text lines incrementally and retains at most 50 KiB plus one bounded
   line buffer. Leading blank lines count toward the line limit. Image reads use the same
   bounded validation and aggregate budgets as attachments, including earlier reads in the

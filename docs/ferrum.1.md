@@ -124,7 +124,7 @@ only those servers are enabled.
 Ferrum's default native tool set includes:
 
 **read**, **write**, **edit**, **bash**, **wait**, **grep**, **find**, **ls**,
-**history_search**, and **history_read**.
+**history_search**, **history_read**, and interactive **show_image**.
 
 The `bash` and `wait` tools parse complete Bash syntax and apply a tiered execution policy. **Low** grants broad current-user shell authority and bypasses writable roots. The default **medium** tier supports direct trusted-checkout development, rejects dynamic/indirect authority and shell/interpreter payloads, and limits native and recognized shell mutations to `[tools].writable_roots`. **High** is inspection-only and rejects native/shell mutation, networking, interpreters, builds, and unknown executables. Tier-independent resource, cancellation, catastrophic-operation, privilege, protected-credential, target-identity, and atomic-replacement checks remain. Native `read`, `grep`, `find`, and `ls` enforce bounded line/result/traversal behavior, with cancellation and deadlines for searches. Use **--safety low|medium|high** at startup or **/safety low|medium|high** interactively. This policy is not a sandbox.
 
@@ -132,7 +132,9 @@ MCP tool names are namespaced and sanitized as **mcp__SERVER__TOOL**. Ferrum rej
 
 The history tools are model-facing only. They search or read the current session
 JSONL, including entries archived before compaction, and return rendered text
-with JSONL line numbers. There is no slash command for these tools.
+with JSONL line numbers. The interactive `show_image` tool displays a validated
+local image in the user's terminal without attaching image bytes to model
+context or session history. There are no slash commands for these tools.
 
 **--resume** [REF]
 : Resume the latest interactive session for the current directory, or resume a specific session by JSONL path or id prefix.
@@ -184,6 +186,9 @@ Common slash commands:
 
 **/session reset**
 : Archive prior conversation behind a durable reset boundary while preserving session identity and metadata. The next request has no prior-conversation tokens; immutable context remains and provider-side caches are not deleted.
+
+**/clear**
+: Short alias for **/session reset**, with identical durable reset behavior.
 
 **/new** [TITLE...]
 : Start a new session and optionally set its title. This is the short alias for **/session new**.

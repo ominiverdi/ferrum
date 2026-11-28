@@ -75,6 +75,10 @@ impl Provider for FakeProvider {
                 )));
             }
             #[cfg(test)]
+            if last_user == "__ferrum_test_show_image__" {
+                return Ok(ProviderResponse::message(show_image_response(messages)));
+            }
+            #[cfg(test)]
             if last_user == "__ferrum_test_event_stream__" {
                 return Ok(ProviderResponse::message(Message {
                     role: Role::Assistant,
@@ -276,10 +280,31 @@ fn read_images_response(messages: &[Message], parallel: bool) -> Message {
     }
 }
 
+fn show_image_response(messages: &[Message]) -> Message {
+    let completed = messages.iter().any(|message| {
+        message.content.iter().any(|block| {
+            matches!(block, ContentBlock::ToolResult { tool_use_id, .. } if tool_use_id == "fake-show-image")
+        })
+    });
+    if completed {
+        return Message::text(Role::Assistant, "image displayed\n");
+    }
+    Message {
+        role: Role::Assistant,
+        content: vec![ContentBlock::ToolUse {
+            id: "fake-show-image".to_string(),
+            name: "show_image".to_string(),
+            input: serde_json::json!({"path": "image.png", "width": 80, "height": 24}),
+        }],
+        usage: None,
+    }
+}
+
 fn scripted_response(script: &str, messages: &[Message], final_response: bool) -> Message {
     match script {
         "read_image" => read_images_response(messages, false),
         "read_images" => read_images_response(messages, true),
+        "show_image" => show_image_response(messages),
         "repeat_read" => repeat_read_response(messages, final_response),
         "loop_sequence" => sequence_read_response(messages, final_response),
         "repeat_text"

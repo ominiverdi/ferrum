@@ -153,6 +153,7 @@ impl TurnCancellation {
 pub struct TurnOptions {
     pub stream_responses: bool,
     pub monitor_terminal_cancel: bool,
+    pub interactive: bool,
     pub cancellation: TurnCancellation,
     pub permission_handler: Option<Arc<dyn ToolPermissionHandler>>,
 }
@@ -162,6 +163,7 @@ impl TurnOptions {
         Self {
             stream_responses: true,
             monitor_terminal_cancel: false,
+            interactive: false,
             cancellation,
             permission_handler: None,
         }
@@ -176,6 +178,7 @@ impl TurnOptions {
         Self {
             stream_responses: interactive,
             monitor_terminal_cancel: interactive,
+            interactive,
             cancellation: TurnCancellation::new(),
             permission_handler: None,
         }

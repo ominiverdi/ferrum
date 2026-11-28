@@ -76,6 +76,7 @@ Slash commands:
 - `/session delete`
 - `/session info`
 - `/session reset`
+- `/clear`
 - `/new [title...]`
 - `/title [text]`
 - `/goal [text|clear]`
@@ -117,6 +118,7 @@ Session resume:
 - `/session new` starts a fresh session; trailing free text sets its title before the switch.
 - `/session info` reports detailed current-session state, including durable reset boundaries.
 - `/session reset` archives prior messages behind a durable JSONL boundary while preserving session identity and metadata. The next request has no prior-conversation tokens, but immutable context remains and provider-side caches are not deleted.
+- `/clear` is the short alias for `/session reset`.
 - `/new [title...]` is the short alias for `/session new [title...]`.
 - `/model` and `/provider` provide numbered pickers when used without an argument; explicit arguments select directly.
 - `/model` queries the active provider before opening its picker and caches the returned model IDs for argument completion.
@@ -360,10 +362,10 @@ writable_roots = ["."]
 Default native tools include file/shell tools plus model-facing session history tools:
 
 ```text
-read write edit bash wait grep find ls history_search history_read
+read write edit bash wait grep find ls history_search history_read show_image
 ```
 
-The history tools are current-session only and include archived pre-compaction JSONL entries. They are exposed to the model as tools, not as slash commands.
+The history tools are current-session only and include archived pre-compaction JSONL entries. They are exposed to the model as tools, not as slash commands. `show_image` is likewise model-facing only and is exposed only during interactive turns.
 
 ### `read`
 
@@ -392,6 +394,10 @@ Search file contents. Uses streamed ripgrep JSON when available, with a streamin
 ### `find`
 
 Find files by name/glob with cancellation and a 10-second traversal deadline.
+
+### `show_image`
+
+Display a validated PNG/JPEG/WebP file directly in the user's terminal during an interactive turn. The required `path` is resolved against the session working directory and obeys readable-root policy. Optional `width` and `height` maximums are terminal cells and must be supplied together. The tool returns only textual dimensions and metadata to the model; image bytes are not attached to model context or persisted in session history. There is no `/show` slash command.
 
 ### `history_search`
 
@@ -436,7 +442,7 @@ Sources:
 - pasted file paths
 - `data:image/...;base64,...`
 
-Images are validated through bounded PNG/JPEG/WebP decoding and stored inline in session JSONL as base64 content blocks. A turn is limited to 8 images / 20 MiB decoded; retained session context is limited to 32 images / 64 MiB decoded, with corresponding encoded budgets. Multi-image attachment is transactional. Terminal previews use a private copy of validated bytes and run `chafa` under output and time limits; otherwise Ferrum prints metadata.
+Images are validated through bounded PNG/JPEG/WebP decoding and stored inline in session JSONL as base64 content blocks when attached to model context. A turn is limited to 8 images / 20 MiB decoded; retained session context is limited to 32 images / 64 MiB decoded, with corresponding encoded budgets. Multi-image attachment is transactional. Terminal previews use a private copy of validated bytes and run `chafa` under output and time limits; otherwise Ferrum prints metadata. The interactive `show_image` tool uses the same bounded validation and renders a transient preview, but does not attach or persist the image bytes.
 
 ## Skills
 

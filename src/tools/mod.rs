@@ -18,7 +18,7 @@ use crate::{
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
@@ -27,6 +27,8 @@ const DEFAULT_BASH_TIMEOUT_SECONDS: u64 = 30;
 pub(crate) const MAX_BASH_TIMEOUT_SECONDS: u64 = 600;
 const MAX_WAIT_INTERVAL_SECONDS: u64 = 1800;
 const MAX_WAIT_TOTAL_SECONDS: u64 = 7 * 24 * 60 * 60;
+pub(crate) const MAX_SHOW_IMAGE_WIDTH: u64 = 160;
+pub(crate) const MAX_SHOW_IMAGE_HEIGHT: u64 = 48;
 
 pub fn definitions() -> Vec<ToolDefinition> {
     vec![
@@ -507,6 +509,41 @@ pub async fn execute_with_cancel_and_policy(
         other => anyhow::bail!("unknown tool: {other}"),
     };
     output.map(ToolOutput::from)
+}
+
+pub fn parse_show_image_request(
+    input: &serde_json::Value,
+    cwd: &Path,
+    readable_roots: Option<&[std::path::PathBuf]>,
+) -> Result<(PathBuf, Option<(usize, usize)>)> {
+    let path = required_str(input, "path")?;
+    validate_native_read_path(path, cwd, readable_roots)?;
+    let resolved = path::resolve_to_cwd(path, cwd)?;
+    let width = optional_show_image_size(input, "width", MAX_SHOW_IMAGE_WIDTH)?;
+    let height = optional_show_image_size(input, "height", MAX_SHOW_IMAGE_HEIGHT)?;
+    let requested = match (width, height) {
+        (None, None) => None,
+        (Some(width), Some(height)) => Some((width, height)),
+        _ => anyhow::bail!("width and height must be provided together"),
+    };
+    Ok((resolved, requested))
+}
+
+fn optional_show_image_size(
+    input: &serde_json::Value,
+    field: &str,
+    max: u64,
+) -> Result<Option<usize>> {
+    let Some(value) = input.get(field) else {
+        return Ok(None);
+    };
+    let value = value
+        .as_u64()
+        .ok_or_else(|| anyhow::anyhow!("missing required integer field: {field}"))?;
+    if value == 0 || value > max {
+        anyhow::bail!("show_image {field} must be between 1 and {max}, got {value}");
+    }
+    Ok(Some(value as usize))
 }
 
 fn validate_native_read_path(

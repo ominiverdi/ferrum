@@ -26,9 +26,21 @@ The existing `read` tool reads PNG, JPEG, and WebP files as images. Format detec
 {"path":"/tmp/screenshots/page.png"}
 ```
 
-Ferrum validates and attaches the actual image content to the next model request. No separate image-viewing tool is needed. Omit `offset` and `limit` for images; they apply only to text files.
+Ferrum validates and attaches the actual image content to the next model request. Omit `offset` and `limit` for images; they apply only to text files.
 
 Image reads obey readable-root restrictions, per-image validation, model image support, and aggregate limits. The per-turn budget includes prompt attachments and all image reads across tool rounds. Each rejected image becomes a tool error without an attachment. Session history retains accepted image content for resume; tool logs and terminal/ACP updates contain only a short textual status, never base64 payloads.
+
+## User-visible agent display
+
+In an interactive turn, the model can call `show_image` to display a local PNG, JPEG, or WebP directly in the user's terminal:
+
+```json
+{"path":"./screenshot.png","width":90,"height":45}
+```
+
+`path` is required. `width` and `height` are optional maximum terminal-cell dimensions, but they must be supplied together. Ferrum resolves the path against the session working directory, applies readable-root policy and bounded image validation, clamps the preview to terminal and safety limits, and preserves aspect ratio.
+
+`show_image` is exposed only during interactive turns. It returns dimensions and bounded metadata to the model, but never returns or attaches image bytes to the model request. The tool call and textual result remain auditable in normal session history; image content does not. There is no `/show` slash command.
 
 ## CLI
 
@@ -76,7 +88,7 @@ If your terminal sends Ctrl+V as a key sequence instead of text, Ferrum attempts
 
 ## Preview
 
-Ferrum previews images when attaching them:
+Ferrum previews images when attaching them and when the interactive `show_image` tool is called:
 
 1. If `chafa` is installed, Ferrum renders a terminal preview.
 2. On terminals with known pixel-graphics support, Ferrum asks `chafa` for a high-resolution preview first:
@@ -84,7 +96,7 @@ Ferrum previews images when attaching them:
    - iTerm2: iTerm inline image protocol
    - foot/mlterm/WezTerm or sixel-marked terminals: sixel output
 3. If high-resolution rendering is unavailable or fails, Ferrum falls back to `chafa` symbol rendering.
-4. Ferrum previews a private copy of already validated bytes rather than reopening the original path. `chafa` has a 10-second deadline and a 2 MiB output cap; temporary preview files are deleted afterwards.
+4. Ferrum previews a private copy of already validated bytes rather than reopening the original path. `chafa` has a 10-second deadline and a 16 MiB output cap; temporary preview files are deleted afterwards.
 5. If preview rendering is unavailable, Ferrum prints fallback metadata:
 
 ```text

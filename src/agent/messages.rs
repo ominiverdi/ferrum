@@ -260,6 +260,58 @@ pub fn image_from_base64(mime_type: String, encoded: &str, source: String) -> Re
 }
 
 pub fn image_from_path(path: &Path) -> Result<ContentBlock> {
+    let (mime_type, data) = read_limited_image_bytes(path)?;
+    image_from_bytes(mime_type, data, path.display().to_string())
+}
+
+pub fn image_with_dimensions_from_path(path: &Path) -> Result<(ContentBlock, (u32, u32))> {
+    let (mime_type, data) = read_limited_image_bytes(path)?;
+    let dimensions = validate_decodable_image(&data, &mime_type)?;
+    let block = build_image_block(mime_type, data, path.display().to_string());
+    Ok((block, dimensions))
+}
+
+pub fn image_from_bytes(mime_type: String, data: Vec<u8>, source: String) -> Result<ContentBlock> {
+    if data.len() > MAX_IMAGE_BYTES {
+        anyhow::bail!(
+            "image is too large: {} bytes > {} bytes",
+            data.len(),
+            MAX_IMAGE_BYTES
+        );
+    }
+    let detected = detect_image_mime(&data)?;
+    if detected != mime_type {
+        anyhow::bail!("image declared {mime_type} but bytes are {detected}");
+    }
+    validate_decodable_image(&data, &detected)?;
+    Ok(build_image_block(mime_type, data, source))
+}
+
+pub fn image_extension(mime_type: &str) -> &'static str {
+    match mime_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        _ => "img",
+    }
+}
+
+pub fn image_storage_bytes(block: &ContentBlock) -> Option<(usize, usize)> {
+    let ContentBlock::Image { data_base64, .. } = block else {
+        return None;
+    };
+    let padding = data_base64
+        .as_bytes()
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == b'=')
+        .count()
+        .min(2);
+    let decoded = data_base64.len() / 4 * 3;
+    Some((decoded.saturating_sub(padding), data_base64.len()))
+}
+
+fn read_limited_image_bytes(path: &Path) -> Result<(String, Vec<u8>)> {
     let metadata =
         fs::metadata(path).with_context(|| format!("failed to stat {}", path.display()))?;
     if !metadata.is_file() {
@@ -287,58 +339,22 @@ pub fn image_from_path(path: &Path) -> Result<ContentBlock> {
         );
     }
     let mime_type = detect_image_mime(&data)?;
-    image_from_bytes(mime_type, data, path.display().to_string())
+    Ok((mime_type, data))
 }
 
-pub fn image_from_bytes(mime_type: String, data: Vec<u8>, source: String) -> Result<ContentBlock> {
-    if data.len() > MAX_IMAGE_BYTES {
-        anyhow::bail!(
-            "image is too large: {} bytes > {} bytes",
-            data.len(),
-            MAX_IMAGE_BYTES
-        );
-    }
-    let detected = detect_image_mime(&data)?;
-    if detected != mime_type {
-        anyhow::bail!("image declared {mime_type} but bytes are {detected}");
-    }
-    validate_decodable_image(&data, &detected)?;
+fn build_image_block(mime_type: String, data: Vec<u8>, source: String) -> ContentBlock {
     let mut hasher = Sha256::new();
     hasher.update(&data);
     let sha256 = format!("{:x}", hasher.finalize());
-    Ok(ContentBlock::Image {
+    ContentBlock::Image {
         mime_type,
         data_base64: STANDARD.encode(data),
         sha256,
         source,
-    })
-}
-
-pub fn image_extension(mime_type: &str) -> &'static str {
-    match mime_type {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/webp" => "webp",
-        _ => "img",
     }
 }
 
-pub fn image_storage_bytes(block: &ContentBlock) -> Option<(usize, usize)> {
-    let ContentBlock::Image { data_base64, .. } = block else {
-        return None;
-    };
-    let padding = data_base64
-        .as_bytes()
-        .iter()
-        .rev()
-        .take_while(|byte| **byte == b'=')
-        .count()
-        .min(2);
-    let decoded = data_base64.len() / 4 * 3;
-    Some((decoded.saturating_sub(padding), data_base64.len()))
-}
-
-fn validate_decodable_image(data: &[u8], mime_type: &str) -> Result<()> {
+fn validate_decodable_image(data: &[u8], mime_type: &str) -> Result<(u32, u32)> {
     let format = match mime_type {
         "image/png" => image::ImageFormat::Png,
         "image/jpeg" => image::ImageFormat::Jpeg,
@@ -351,12 +367,12 @@ fn validate_decodable_image(data: &[u8], mime_type: &str) -> Result<()> {
     limits.max_alloc = Some(MAX_IMAGE_DECODE_ALLOC_BYTES);
     let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
     reader.limits(limits);
-    reader.decode().with_context(|| {
+    let decoded = reader.decode().with_context(|| {
         format!(
             "image is not decodable within Ferrum limits ({MAX_IMAGE_DIMENSION}x{MAX_IMAGE_DIMENSION}, {MAX_IMAGE_DECODE_ALLOC_BYTES} allocation bytes)"
         )
     })?;
-    Ok(())
+    Ok((decoded.width(), decoded.height()))
 }
 
 pub(crate) fn detect_image_mime(data: &[u8]) -> Result<String> {
@@ -396,7 +412,8 @@ pub fn strip_think_blocks(text: &str) -> String {
 mod tests {
     use super::{
         MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_DIMENSION, ThinkingSanitizer, image_from_data_uri,
-        image_from_path, sanitize_thinking_text, strip_think_blocks,
+        image_from_path, image_with_dimensions_from_path, sanitize_thinking_text,
+        strip_think_blocks,
     };
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use std::io::Cursor;
@@ -451,6 +468,19 @@ mod tests {
             .unwrap();
             assert!(matches!(block, super::ContentBlock::Image { .. }));
         }
+    }
+
+    #[test]
+    fn reads_image_dimensions_from_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("image.png");
+        let image = image::DynamicImage::new_rgba8(3, 2);
+        image.save(&path).unwrap();
+
+        let (block, dimensions) = image_with_dimensions_from_path(&path).unwrap();
+
+        assert!(matches!(block, super::ContentBlock::Image { .. }));
+        assert_eq!(dimensions, (3, 2));
     }
 
     #[test]

@@ -16,7 +16,7 @@ The policy is a deterministic rejection layer, not an approval prompt or sandbox
 
 Several hardening items were added after an external security review by GitHub user Komzpa / Darafei Praliaskouski (`me@komzpa.net`).
 
-- Native tools: `read`, `write`, `edit`, `grep`, `find`, `ls`, `bash`, `wait`, `history_search`, and `history_read`.
+- Native tools: `read`, `write`, `edit`, `grep`, `find`, `ls`, `bash`, `wait`, `history_search`, `history_read`, and interactive `show_image`.
 - Tool exposure can be narrowed with `--tools`, `--no-tools`, and `[tools]` config.
 - `bash`, `wait`, and interactive shell shortcuts `!` / `!!` use the same execution tier and writable-root policy.
 - `--safety low|medium|high` sets the startup tier; `/safety` changes it interactively.

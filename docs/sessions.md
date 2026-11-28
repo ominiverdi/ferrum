@@ -95,6 +95,7 @@ ferrum --title "Quick check" -p "summarize this repo"
 /session delete
 /session info
 /session reset
+/clear
 /title [text]
 /goal [text|clear]
 /new [title...]
@@ -108,7 +109,7 @@ When an interactive session is resumed with `--resume`, `--continue`, or `--sess
 
 `/session` opens a numbered picker containing only interactive sessions in the current directory. `/session all` also shows print, ACP, and legacy sessions, with their modes in the picker. Selecting a non-interactive or legacy session marks it interactive immediately; no model prompt is required. Up/Down move the highlight and Enter opens it, typing a number on its own opens that session directly, any other text filters session titles and details, and Esc returns to the prompt without switching. `/session delete` opens the interactive-session deletion picker. `/new` and `/session new` both start a fresh interactive session. `/new <title>` and `/session new <title>` set the new session's title before switching to it.
 
-`/session reset` keeps the current session file, identity, title, goal, and saved preferences, but archives all current conversation messages behind a durable JSONL reset boundary. The next request contains zero prior-conversation tokens; immutable system/runtime/tool context still applies, so the total request is not zero tokens. Reset does not delete provider-side caches, and an unchanged prefix can still produce cache hits. Pending images and process-local performance samples are cleared. `/session info` reports reset count and time, while `history_search` and `history_read` continue to expose pre-reset records as archived history.
+`/session reset` keeps the current session file, identity, title, goal, and saved preferences, but archives all current conversation messages behind a durable JSONL reset boundary. `/clear` is its short alias and has identical behavior. The next request contains zero prior-conversation tokens; immutable system/runtime/tool context still applies, so the total request is not zero tokens. Reset does not delete provider-side caches, and an unchanged prefix can still produce cache hits. Pending images and process-local performance samples are cleared. `/session info` reports reset count and time, while `history_search` and `history_read` continue to expose pre-reset records as archived history.
 
 Header-only and metadata-only sessions are retained so a failed start or state transition never unlinks an active file handle. `/session` hides non-interactive and old empty sessions by default, while still showing the current empty session so you can see where you are. Automatic latest-session selection skips abandoned anonymous header-only sessions. Sessions with a saved `/perf` preference remain selectable and resumable even before the first prompt.
 

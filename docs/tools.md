@@ -41,12 +41,13 @@ deny = ["write", "edit"]
 
 Ferrum stores the resolved tool list in session metadata for visibility and audit. Resuming or switching sessions uses the current process/config tool policy, so newly added default tools appear automatically unless `--tools`, `--no-tools`, `[tools] allow`, or `[tools] deny` limits them.
 
-Ferrum also exposes lightweight session-history tools by default:
+Ferrum also exposes model-facing session-history tools by default and an image-display tool during interactive turns:
 
 - `history_search`: search the current session JSONL, including entries archived before compaction.
 - `history_read`: read rendered session entries by JSONL line number.
+- `show_image`: display a validated local image to the user without attaching its bytes to model context.
 
-These tools are model-facing only; there is no slash command for them. They are meant for cases where the model needs to recover prior details from the current conversation without keeping all old text in the active context window.
+These are model-facing only; there are no corresponding slash commands. The history tools recover prior details from the current conversation without keeping all old text in the active context window. `show_image` is omitted in print and ACP turns because there is no active Ferrum terminal UI to display into.
 
 If a provider emits a call for a non-exposed tool, Ferrum returns a tool error such as `Tool 'write' is not available` instead of executing it.
 
@@ -61,6 +62,18 @@ Read text with optional 1-based `offset` and line `limit`, or inspect a PNG, JPE
 ```
 
 Images are detected from file content and returned to the model as actual image content. Omit line arguments for images. Existing readable-root restrictions apply. Image validation and per-turn/session limits are shared with prompt attachments; unsupported models receive a tool error. Text reads retain their 50 KiB bound. See [images](images.md#model-requested-reads).
+
+## show_image
+
+Display a PNG, JPEG, or WebP to the user during an interactive turn without returning image bytes to the model:
+
+```json
+{"path":"/tmp/screenshots/page.png","width":90,"height":45}
+```
+
+`path` is required and resolved against the session working directory. Existing readable-root restrictions apply. `width` and `height` are optional maximum terminal-cell dimensions and must be provided together. Ferrum validates the image through the bounded image pipeline, renders through `chafa` when available, and returns only a concise textual result containing the path, format, dimensions, and byte count. The normal tool call and textual result are stored for audit, but the image content is not added to model context or session history.
+
+There is no `/show` command. The tool is exposed only in interactive turns.
 
 ## history_search
 

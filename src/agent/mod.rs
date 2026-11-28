@@ -83,6 +83,11 @@ const CLIPBOARD_HELPER_TIMEOUT: Duration = Duration::from_secs(5);
 const PREVIEW_HELPER_TIMEOUT: Duration = Duration::from_secs(10);
 // Kitty RGBA previews are base64-encoded and can exceed 4 MiB at 120x40 cells.
 const MAX_PREVIEW_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PIXEL_PREVIEW_COLUMNS: usize = 160;
+const MAX_PIXEL_PREVIEW_ROWS: usize = 48;
+const MAX_SYMBOL_PREVIEW_COLUMNS: usize = 120;
+const MAX_SYMBOL_PREVIEW_ROWS: usize = 36;
+const PREVIEW_VERTICAL_RESERVE_ROWS: usize = 6;
 const MAX_CACHED_PROVIDER_MODEL_NAMES: usize = 512;
 const MAX_CACHED_PROVIDER_MODEL_NAME_BYTES: usize = 256;
 const MAX_CACHED_PROVIDER_MODEL_BYTES: usize = 64 * 1024;
@@ -349,6 +354,7 @@ fn slash_command_words() -> &'static [&'static str] {
         "/exit",
         "/version",
         "/session",
+        "/clear",
         "/new",
         "/title",
         "/goal",
@@ -1552,7 +1558,7 @@ fn runtime_context(config: &Config, cwd: &Path) -> Result<String> {
 }
 
 fn default_system_prompt_template() -> &'static str {
-    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
+    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
 }
 
 fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) -> String {
@@ -2605,6 +2611,23 @@ fn history_tool_definitions() -> Vec<tools::ToolDefinition> {
     ]
 }
 
+fn show_image_tool_definitions() -> Vec<tools::ToolDefinition> {
+    vec![tools::ToolDefinition {
+        name: "show_image".to_string(),
+        description: "Display a PNG, JPEG, or WebP image to the user in the active interactive terminal without attaching it to the model request or session history. Use when visual inspection helps. Path is resolved against the session cwd and subject to readable-root policy. Optional width and height are maximum terminal-cell dimensions and must be provided together; Ferrum clamps them to terminal and safety limits while preserving aspect ratio. Renders through chafa when available, otherwise reports bounded image metadata.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": "Image file path" },
+                "width": { "type": "integer", "minimum": 1, "maximum": builtin_tools::MAX_SHOW_IMAGE_WIDTH, "description": "Maximum preview width in terminal cells" },
+                "height": { "type": "integer", "minimum": 1, "maximum": builtin_tools::MAX_SHOW_IMAGE_HEIGHT, "description": "Maximum preview height in terminal cells" }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    }]
+}
+
 fn required_history_str<'a>(input: &'a serde_json::Value, key: &str) -> Result<&'a str> {
     input
         .get(key)
@@ -3234,6 +3257,7 @@ impl AgentSession {
         let provider = providers::from_config(&config.provider)?;
         let mut tools = builtin_tools::definitions();
         tools.extend(history_tool_definitions());
+        tools.extend(show_image_tool_definitions());
         if self.mcp_enabled {
             self.ensure_mcp(config).await?;
             if let Some(mcp) = &self.mcp {
@@ -3241,6 +3265,9 @@ impl AgentSession {
             }
         }
         tools = resolve_available_tools(tools, config)?;
+        if !options.interactive {
+            tools.retain(|tool| tool.name != "show_image");
+        }
         let tool_names = tools
             .iter()
             .map(|tool| tool.name.clone())
@@ -3818,6 +3845,7 @@ impl AgentSession {
     fn print_mcp_status(&self, config: &Config) -> Result<()> {
         let mut native_tools = builtin_tools::definitions();
         native_tools.extend(history_tool_definitions());
+        native_tools.extend(show_image_tool_definitions());
         let configured_servers = active_mcp_servers(config);
         let mcp_tools = if self.mcp_enabled {
             self.mcp
@@ -4183,6 +4211,13 @@ impl AgentSession {
         }
         let requires_permission = if matches!(name, "history_search" | "history_read") {
             false
+        } else if matches!(name, "show_image") {
+            builtin_tools::parse_show_image_request(
+                input,
+                &self.cwd,
+                self.readable_roots.as_deref(),
+            )?;
+            false
         } else if self.mcp_enabled && self.mcp.as_ref().is_some_and(|mcp| mcp.has_tool(name)) {
             true
         } else {
@@ -4227,6 +4262,9 @@ impl AgentSession {
             return self
                 .execute_history_tool(name, input)
                 .map(tools::ToolOutput::from);
+        }
+        if name == "show_image" {
+            return self.execute_show_image_tool(input, cancel).await;
         }
         if self.mcp_enabled
             && let Some(mcp) = &mut self.mcp
@@ -4294,6 +4332,67 @@ impl AgentSession {
             }
             _ => unreachable!("unknown history tool: {name}"),
         }
+    }
+
+    async fn execute_show_image_tool(
+        &self,
+        input: &serde_json::Value,
+        cancel: Option<Arc<AtomicBool>>,
+    ) -> Result<tools::ToolOutput> {
+        self.execute_show_image_tool_inner(input, cancel, !cfg!(test))
+            .await
+    }
+
+    async fn execute_show_image_tool_inner(
+        &self,
+        input: &serde_json::Value,
+        cancel: Option<Arc<AtomicBool>>,
+        render: bool,
+    ) -> Result<tools::ToolOutput> {
+        let (path, requested) = builtin_tools::parse_show_image_request(
+            input,
+            &self.cwd,
+            self.readable_roots.as_deref(),
+        )?;
+        if cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            anyhow::bail!("aborted");
+        }
+        let content = tokio::task::spawn_blocking(move || {
+            let source = terminal_text::sanitize(&path.display().to_string());
+            let (image, (width, height)) = messages::image_with_dimensions_from_path(&path)
+                .with_context(|| format!("failed to load image: {source}"))?;
+            let mime_type = match &image {
+                messages::ContentBlock::Image { mime_type, .. } => mime_type.clone(),
+                _ => anyhow::bail!("image loader returned a non-image block"),
+            };
+            let rendered = render && preview_image(&image, requested);
+            let decoded_bytes = messages::image_storage_bytes(&image)
+                .map(|(decoded, _)| decoded)
+                .unwrap_or_default();
+            let content = if rendered {
+                format!(
+                    "Displayed image {source} ({mime_type}, {width}x{height} px, {decoded_bytes} bytes)"
+                )
+            } else {
+                format!(
+                    "Image preview unavailable for {source}; {mime_type}, {width}x{height} px, {decoded_bytes} bytes"
+                )
+            };
+            Ok::<String, anyhow::Error>(content)
+        })
+        .await
+        .context("show_image worker failed")??;
+        if cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            anyhow::bail!("aborted");
+        }
+
+        Ok(tools::ToolOutput::from(content))
     }
 
     pub(crate) fn session_path(&self) -> &Path {
@@ -5932,6 +6031,7 @@ mod context_pressure_tests {
     fn session_provider_and_model_commands_use_only_singular_names() {
         let commands = slash_command_words();
         assert!(commands.contains(&"/session"));
+        assert!(commands.contains(&"/clear"));
         assert!(commands.contains(&"/model"));
         assert!(commands.contains(&"/provider"));
         assert!(!commands.contains(&"/sessions"));
@@ -6404,6 +6504,7 @@ mod context_pressure_tests {
             "/session delete",
             "/session info",
             "/session reset",
+            "/clear",
             "/new [title...]",
             "/title [text]",
             "/goal [text|clear]",
@@ -8363,6 +8464,52 @@ mod context_pressure_tests {
         );
     }
 
+    #[test]
+    fn clear_is_short_alias_for_session_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = test_config(temp.path().to_path_buf());
+        let mut state = AgentSession::new(&config).unwrap();
+        let path = state.session.path().clone();
+        state.set_title("Clear in place").unwrap();
+        state.session.append_goal("Keep this goal").unwrap();
+        let expected_immutable =
+            immutable_system_messages(&config, &state.cwd, &state.skills).unwrap();
+        let message = messages::Message::text(messages::Role::User, "old clear marker");
+        state.session.append_message(&message).unwrap();
+        state.messages.push(message);
+        state.pending_images.push(messages::ContentBlock::Text {
+            text: "pending".into(),
+        });
+
+        let action = handle_command("/clear", &mut config, &mut state).unwrap();
+
+        assert!(matches!(action, CommandAction::Continue));
+        assert_eq!(state.session.path(), &path);
+        assert_eq!(state.messages, expected_immutable);
+        assert!(state.pending_images.is_empty());
+        assert!(state.last_performance.is_none());
+        assert_eq!(
+            state.pending_cache_reset,
+            Some(providers::CacheResetReason::SessionReset)
+        );
+        assert!(session::jsonl::load_messages(&path).unwrap().is_empty());
+
+        let info = session::jsonl::session_info(&path).unwrap().unwrap();
+        assert_eq!(info.title, "Clear in place");
+        assert_eq!(info.goal.as_deref(), Some("Keep this goal"));
+        assert_eq!(info.archived_message_count, 1);
+        assert_eq!(info.reset_count, 1);
+
+        assert!(handle_command("/clear now", &mut config, &mut state).is_err());
+        assert_eq!(
+            session::jsonl::session_info(&path)
+                .unwrap()
+                .unwrap()
+                .reset_count,
+            1
+        );
+    }
+
     fn assert_completion(
         helper: &FerrumLineHelper,
         ctx: &rustyline::Context<'_>,
@@ -9941,6 +10088,10 @@ fn read_clipboard_image_bytes() -> Result<(String, Vec<u8>)> {
 }
 
 fn preview_attached_image(image: &messages::ContentBlock) {
+    let _ = preview_image(image, None);
+}
+
+fn preview_image(image: &messages::ContentBlock, requested: Option<(usize, usize)>) -> bool {
     let messages::ContentBlock::Image {
         mime_type,
         data_base64,
@@ -9948,7 +10099,7 @@ fn preview_attached_image(image: &messages::ContentBlock) {
         ..
     } = image
     else {
-        return;
+        return false;
     };
 
     let mut temp_path = None;
@@ -9965,7 +10116,7 @@ fn preview_attached_image(image: &messages::ContentBlock) {
             let args = vec![
                 format!("--format={format}"),
                 "--passthrough=auto".to_string(),
-                format!("--size={}", chafa_preview_size(true)),
+                format!("--size={}", chafa_preview_size(true, requested)),
                 "--scale=max".to_string(),
             ];
             if render_chafa_preview(
@@ -9976,13 +10127,14 @@ fn preview_attached_image(image: &messages::ContentBlock) {
                 if let Some(path) = temp_path {
                     let _ = fs::remove_file(path);
                 }
-                return;
+                return true;
             }
         }
 
         let args = vec![
             "--format=symbols".to_string(),
-            format!("--size={}", chafa_preview_size(false)),
+            format!("--size={}", chafa_preview_size(false, requested)),
+            "--scale=max".to_string(),
         ];
         if render_chafa_preview(
             path,
@@ -9992,7 +10144,7 @@ fn preview_attached_image(image: &messages::ContentBlock) {
             if let Some(path) = temp_path {
                 let _ = fs::remove_file(path);
             }
-            return;
+            return true;
         }
     }
 
@@ -10008,6 +10160,7 @@ fn preview_attached_image(image: &messages::ContentBlock) {
     };
     let source = terminal_text::sanitize(source);
     eprintln!("[image] {source} ({mime_type}, ~{approx_bytes} bytes, sha256:{short_hash})");
+    false
 }
 
 fn render_chafa_preview(path: &Path, args: &[String], timeout: Duration) -> bool {
@@ -10024,16 +10177,46 @@ fn render_chafa_preview(path: &Path, args: &[String], timeout: Duration) -> bool
     if !status.success() {
         return false;
     }
+    let mut output = output;
+    if !output.is_empty() && !output.ends_with(b"\n") {
+        // A full-width preview leaves the cursor in the terminal's pending-wrap
+        // state at the last column, so a bare LF moves down without resetting
+        // the column. Emit CRLF so subsequent lines start at column 0.
+        output.extend_from_slice(b"\r\n");
+    }
     io::stdout().write_all(&output).is_ok() && io::stdout().flush().is_ok()
 }
 
-fn chafa_preview_size(pixel_graphics: bool) -> String {
-    let (cols, rows) = terminal::size().unwrap_or((80, 24));
-    let max_cols = if pixel_graphics { 120 } else { 80 };
-    let max_rows = if pixel_graphics { 40 } else { 24 };
-    let cols = cols.clamp(40, max_cols);
-    let rows = rows.saturating_sub(6).clamp(12, max_rows);
+fn chafa_preview_size(pixel_graphics: bool, requested: Option<(usize, usize)>) -> String {
+    let (cols, rows) = match requested {
+        Some((width, height)) => {
+            let (max_cols, max_rows) = chafa_preview_max_size(pixel_graphics);
+            (width.min(max_cols), height.min(max_rows))
+        }
+        None => chafa_preview_max_size(pixel_graphics),
+    };
     format!("{cols}x{rows}")
+}
+
+fn chafa_preview_max_size(pixel_graphics: bool) -> (usize, usize) {
+    let (terminal_cols, terminal_rows) = terminal::size().unwrap_or((80, 24));
+    let terminal_cols = usize::from(terminal_cols);
+    let terminal_rows = usize::from(terminal_rows);
+    let max_cols = if pixel_graphics {
+        MAX_PIXEL_PREVIEW_COLUMNS
+    } else {
+        MAX_SYMBOL_PREVIEW_COLUMNS
+    };
+    let max_rows = if pixel_graphics {
+        MAX_PIXEL_PREVIEW_ROWS
+    } else {
+        MAX_SYMBOL_PREVIEW_ROWS
+    };
+    let cols = terminal_cols.clamp(1, max_cols);
+    let rows = terminal_rows
+        .saturating_sub(PREVIEW_VERTICAL_RESERVE_ROWS)
+        .clamp(1, max_rows);
+    (cols, rows)
 }
 
 fn chafa_pixel_format() -> Option<&'static str> {
@@ -10345,6 +10528,7 @@ fn handle_command(
             println!("  /session delete       delete session via picker");
             println!("  /session info         show session path/status/size");
             println!("  /session reset        clear prior conversation from active context");
+            println!("  /clear                short form of /session reset");
             println!("  /title [text]         show or set session title");
             println!("  /goal [text|clear]    show, set, or clear the session goal note");
             println!("  /new [title]          short form of /session new [title]");
@@ -10472,6 +10656,13 @@ fn handle_command(
                     "unknown /session subcommand: {other}. Use /session, /session all, /session new [title...], /session delete, /session info, or /session reset"
                 ),
             }
+            Ok(CommandAction::Continue)
+        }
+        "/clear" => {
+            if let Some(extra) = parts.next() {
+                anyhow::bail!("usage: /clear, got extra argument: {extra}");
+            }
+            state.reset_session(config)?;
             Ok(CommandAction::Continue)
         }
         "/title" => {

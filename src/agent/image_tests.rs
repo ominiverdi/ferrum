@@ -91,6 +91,112 @@ async fn read_image_reaches_next_model_request_and_survives_resume() {
 }
 
 #[tokio::test]
+async fn show_image_is_an_interactive_agent_tool_without_image_output() {
+    let definition = show_image_tool_definitions().pop().unwrap();
+    assert_eq!(definition.name, "show_image");
+    assert_eq!(
+        definition.input_schema["properties"]["width"]["maximum"],
+        builtin_tools::MAX_SHOW_IMAGE_WIDTH
+    );
+    assert!(!slash_command_words().contains(&"/show"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let image_path = temp.path().join("preview.png");
+    write_image(&image_path, image::ImageFormat::Png);
+    let config = test_config(temp.path().to_path_buf());
+    let mut state = AgentSession::new_at_cwd(&config, temp.path().to_path_buf()).unwrap();
+    state.active_tool_names.insert("show_image".to_string());
+    let message_count = state.messages.len();
+
+    let output = state
+        .execute_tool(
+            "show_image",
+            &serde_json::json!({"path": "preview.png", "width": 80, "height": 24}),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(output.images.is_empty());
+    assert!(output.content.contains("preview.png"));
+    assert!(output.content.contains("2x2 px"));
+    assert_eq!(state.messages.len(), message_count);
+    assert!(
+        session::jsonl::load_messages(state.session.path())
+            .unwrap()
+            .is_empty()
+    );
+
+    for input in [
+        serde_json::json!({"path": "preview.png", "width": 80}),
+        serde_json::json!({"path": "preview.png", "width": 0, "height": 24}),
+        serde_json::json!({"path": "missing.png"}),
+    ] {
+        assert!(
+            state
+                .execute_tool("show_image", &input, true, None)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn show_image_is_exposed_only_for_interactive_turns() {
+    let temp = tempfile::tempdir().unwrap();
+    write_image(&temp.path().join("image.png"), image::ImageFormat::Png);
+    let mut config = test_config(temp.path().to_path_buf());
+    config.max_context_tokens = 100_000;
+    config.base_max_context_tokens = 100_000;
+    let mut interactive = AgentSession::new_at_cwd(&config, temp.path().to_path_buf()).unwrap();
+    let mut options = TurnOptions::headless(events::TurnCancellation::new());
+    options.interactive = true;
+    let mut sink = RecordingSink::default();
+    interactive
+        .run_turn_with_events(
+            "__ferrum_test_show_image__".to_string(),
+            &config,
+            options,
+            &mut sink,
+        )
+        .await
+        .unwrap();
+    assert!(interactive.active_tool_names.contains("show_image"));
+    assert!(interactive.messages.iter().any(|message| {
+        message.content.iter().any(|block| {
+            matches!(block, messages::ContentBlock::ToolResult { content, is_error: false, .. } if content.contains("2x2 px"))
+        })
+    }));
+    assert!(!interactive.messages.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .any(|block| matches!(block, messages::ContentBlock::Image { .. }))
+    }));
+    let persisted = session::jsonl::load_messages(interactive.session.path()).unwrap();
+    assert!(!persisted.iter().any(|message| {
+        message
+            .content
+            .iter()
+            .any(|block| matches!(block, messages::ContentBlock::Image { .. }))
+    }));
+
+    let mut headless = AgentSession::new_at_cwd(&config, temp.path().to_path_buf()).unwrap();
+    let mut sink = RecordingSink::default();
+    headless
+        .run_turn_with_events(
+            "hello".to_string(),
+            &config,
+            TurnOptions::headless(events::TurnCancellation::new()),
+            &mut sink,
+        )
+        .await
+        .unwrap();
+    assert!(!headless.active_tool_names.contains("show_image"));
+}
+
+#[tokio::test]
 async fn read_image_for_text_only_model_reports_tool_error_without_attaching() {
     let root = tempfile::tempdir().unwrap();
     let mut config = test_config(root.path().to_path_buf());

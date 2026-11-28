@@ -152,7 +152,8 @@ Ferrum\[cq]s default native tool set includes:
 .PP
 \f[B]read\f[R], \f[B]write\f[R], \f[B]edit\f[R], \f[B]bash\f[R],
 \f[B]wait\f[R], \f[B]grep\f[R], \f[B]find\f[R], \f[B]ls\f[R],
-\f[B]history_search\f[R], and \f[B]history_read\f[R].
+\f[B]history_search\f[R], \f[B]history_read\f[R], and interactive
+\f[B]show_image\f[R].
 .PP
 The \f[V]bash\f[R] and \f[V]wait\f[R] tools parse complete Bash syntax
 and apply a tiered execution policy.
@@ -184,7 +185,10 @@ The history tools are model-facing only.
 They search or read the current session JSONL, including entries
 archived before compaction, and return rendered text with JSONL line
 numbers.
-There is no slash command for these tools.
+The interactive \f[V]show_image\f[R] tool displays a validated local
+image in the user\[cq]s terminal without attaching image bytes to model
+context or session history.
+There are no slash commands for these tools.
 .TP
 \f[B]\[en]resume\f[R] [REF]
 Resume the latest interactive session for the current directory, or
@@ -251,6 +255,10 @@ Archive prior conversation behind a durable reset boundary while
 preserving session identity and metadata.
 The next request has no prior-conversation tokens; immutable context
 remains and provider-side caches are not deleted.
+.TP
+\f[B]/clear\f[R]
+Short alias for \f[B]/session reset\f[R], with identical durable reset
+behavior.
 .TP
 \f[B]/new\f[R] [TITLE\&...]
 Start a new session and optionally set its title.

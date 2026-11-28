@@ -29,6 +29,7 @@ GitHub mirror and backup binary releases: https://github.com/ominiverdi/ferrum
 - Live model listing for supported providers
 - Built-in tools: `read`, writable-root-bound `write`/`edit`, structurally parsed tiered `bash`/`wait`, `grep`, `find`, `ls`
 - Model-facing session history tools: `history_search`, `history_read`
+- Interactive agent image display tool: `show_image`
 - Tool exposure control with `--tools` and config allow/deny lists
 - Semantic UI color palette with `~/.config/ferrum/colors.toml` and `/colors auto|on|off`
 - Interactive completion and hints for slash commands, selected command arguments, `/image` paths, and `/skill:` names
@@ -249,6 +250,7 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /session delete
 /session info
 /session reset
+/clear
 /title [text]
 /goal [text|clear]
 /new [title...]
@@ -273,7 +275,7 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /exit
 ```
 
-`/session` shows interactive sessions; `/session all` includes print, ACP, and legacy sessions; `/session delete` opens the deletion picker; and `/session info` shows detailed current-session diagnostics. `/new` and `/session new` both start a fresh session; `/new <title>` and `/session new <title>` create and title it in one command. `/session reset` archives the current conversation behind a durable JSONL boundary while preserving the same session identity, title, goal, and preferences. The next request has zero prior-conversation tokens, although immutable system/tool context remains and provider-side caches are not deleted. Selecting a non-interactive or legacy session marks it interactive. `/model`, `/provider`, and `/palettes` open numbered, searchable pickers. When configured model aliases omit `provider`, `/provider` includes a `providerless` entry that opens those aliases. `/thinking`, `/safety`, `/diff`, and `/colors` also open pickers when used without an argument. Use Up/Down to move the highlight and Enter to select it. Typing a displayed number on its own selects that item without filtering, while any other text filters labels and descriptions live; press Esc to return to the prompt without changing state. Explicit arguments such as `/model gpt-5` remain available for direct selection.
+`/session` shows interactive sessions; `/session all` includes print, ACP, and legacy sessions; `/session delete` opens the deletion picker; and `/session info` shows detailed current-session diagnostics. `/new` and `/session new` both start a fresh session; `/new <title>` and `/session new <title>` create and title it in one command. `/session reset` archives the current conversation behind a durable JSONL boundary while preserving the same session identity, title, goal, and preferences; `/clear` is its short alias. The next request has zero prior-conversation tokens, although immutable system/tool context remains and provider-side caches are not deleted. Selecting a non-interactive or legacy session marks it interactive. `/model`, `/provider`, and `/palettes` open numbered, searchable pickers. When configured model aliases omit `provider`, `/provider` includes a `providerless` entry that opens those aliases. `/thinking`, `/safety`, `/diff`, and `/colors` also open pickers when used without an argument. Use Up/Down to move the highlight and Enter to select it. Typing a displayed number on its own selects that item without filtering, while any other text filters labels and descriptions live; press Esc to return to the prompt without changing state. Explicit arguments such as `/model gpt-5` remain available for direct selection.
 
 `/goal` shows one session-scoped note, `/goal <text>` replaces it, and `/goal clear` removes it. The note is limited to 4096 bytes, persists with the session, and does not trigger model work.
 

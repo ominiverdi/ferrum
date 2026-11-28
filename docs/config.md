@@ -353,9 +353,9 @@ readable_roots = ["."]
 writable_roots = ["."]
 ```
 
-`allow` is optional. When present, it is the maximum allowed tool set. `deny` removes tools from the default or requested set. If `--tools` requests an unknown, denied, or not-allowed tool, Ferrum fails before the model request. `wait` is available only when `bash` is available. Include `history_search` and `history_read` in `allow` if you want model-facing current-session history lookup while using an allow list.
+`allow` is optional. When present, it is the maximum allowed tool set. `deny` removes tools from the default or requested set. If `--tools` requests an unknown, denied, or not-allowed tool, Ferrum fails before the model request. `wait` is available only when `bash` is available. Include `history_search`, `history_read`, and `show_image` in `allow` if you want those model-facing tools while using an allow list. `show_image` is still exposed only during interactive turns.
 
-`readable_roots` is optional and defaults to unrestricted native reads. When set, native `read`, `ls`, `grep`, and `find` paths must remain under one of its roots after symlink resolution. Selected skill directories are added as read roots. This policy does not constrain `bash`, `wait`, or MCP processes.
+`readable_roots` is optional and defaults to unrestricted native reads. When set, native `read`, `ls`, `grep`, `find`, and `show_image` paths must remain under one of its roots after symlink resolution. Selected skill directories are added as read roots. This policy does not constrain `bash`, `wait`, or MCP processes.
 
 `writable_roots` defaults to `["."]`. Relative roots are resolved from Ferrum's working directory. At `medium`, native `write`/`edit` calls and statically recognized shell mutations must remain under a configured root after existing-ancestor and symlink resolution. `low` bypasses writable roots and grants the model the invoking user's host filesystem authority. `high` rejects native and shell mutation. Project policy can narrow global roots but cannot broaden them.
 
@@ -587,7 +587,7 @@ FERRUM_FAKE_SCRIPT
 FERRUM_METRICS
 ```
 
-`FERRUM_FAKE_SCRIPT` is only used with the fake provider for deterministic local harness tests. Current scripts: `repeat_read`, `missing_read`, `mixed_write_read`, `edit_preview`, and `history_search_read`.
+`FERRUM_FAKE_SCRIPT` is only used with the fake provider for deterministic local harness tests. Current scripts: `repeat_read`, `missing_read`, `mixed_write_read`, `edit_preview`, `show_image`, and `history_search_read`.
 
 `FERRUM_METRICS=1` prints developer-oriented per-request model/tool metrics to stderr, including message bytes, tool schema bytes, estimated payload tokens, model latency, tool latency, and result bytes. For OpenAI-compatible requests it also reports the normalized leading-system, tool, and message segment sizes and per-process keyed digests, plus the first segment that differs from the preceding request. Prompt, schema, image, and credential content is never printed; the keyed digests are comparable only within the current process. Compaction is labeled as an expected prefix reset. Model-end lines report both `response_tool_calls` for that individual provider response and cumulative `turn_tool_calls`, so a final text-only response does not hide tool calls made by earlier requests in the same turn. For compact user-facing TTFT, throughput, and provider-reported cache-hit reporting, use `--perf` or interactive `/perf [on|off]` instead.
 
