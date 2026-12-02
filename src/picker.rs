@@ -457,6 +457,7 @@ struct RawModeGuard {
 impl RawModeGuard {
     fn enable() -> Result<Self> {
         terminal::enable_raw_mode()?;
+        crate::terminal_mode::keep_newline_translation();
         Ok(Self { enabled: true })
     }
 

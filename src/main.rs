@@ -14,6 +14,7 @@ mod process_containment;
 mod providers;
 mod session;
 mod skills;
+mod terminal_mode;
 mod terminal_text;
 mod text_truncate;
 mod tools;

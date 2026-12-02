@@ -2085,6 +2085,7 @@ impl ActiveTurnAbort {
         let watcher_stop = Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
             let _ = terminal::enable_raw_mode();
+            crate::terminal_mode::keep_newline_translation();
             while !watcher_stop.load(Ordering::Relaxed) {
                 if event::poll(Duration::from_millis(50)).unwrap_or(false) {
                     match event::read() {
