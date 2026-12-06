@@ -530,6 +530,8 @@ Ferrum stores thinking level in session metadata. Resuming or switching sessions
 
 For supported streaming providers, displayable provider-supplied thinking is shown live in interactive mode. Ferrum does not invent thinking text; no thinking block is shown when the provider sends none.
 
+For OpenAI-compatible providers, `off` is sent explicitly as `reasoning_effort = "none"` so an endpoint default cannot silently re-enable reasoning. Every other level is sent unchanged; for example, `xhigh` is sent as `xhigh`, never as `high`. If the provider rejects the selected effort, Ferrum returns the provider error and does not retry with a different effort or without `reasoning_effort`. Select a level supported by that endpoint. The OpenAI Codex adapter has its own explicit wire mapping: `off` omits reasoning, `minimal` sends `low`, and the remaining levels are sent unchanged.
+
 ## Skills
 
 By default, symlinked skills in global roots must remain inside their declared root. To explicitly permit global skill links to resolve elsewhere:

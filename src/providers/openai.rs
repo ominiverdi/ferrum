@@ -52,6 +52,21 @@ fn provider_timeout_error(message: String) -> anyhow::Error {
     anyhow::Error::new(ProviderFailure::Timeout { message })
 }
 
+fn openai_compatible_reasoning_effort(thinking: ThinkingLevel) -> Option<&'static str> {
+    Some(match thinking {
+        ThinkingLevel::Off => "none",
+        level => level.as_str(),
+    })
+}
+
+fn codex_reasoning_effort(thinking: ThinkingLevel) -> Option<&'static str> {
+    match thinking {
+        ThinkingLevel::Off => None,
+        ThinkingLevel::Minimal => Some("low"),
+        level => Some(level.as_str()),
+    }
+}
+
 pub struct OpenAiCompatProvider {
     api_key: Option<ApiKeySource>,
     base_url: String,
@@ -389,7 +404,7 @@ impl Provider for OpenAiCompatProvider {
                 .as_ref()
                 .map(ApiKeySource::resolve)
                 .transpose()?;
-            let reasoning_effort = options.thinking.as_openai();
+            let reasoning_effort = openai_compatible_reasoning_effort(options.thinking);
             let request = ChatRequest {
                 model,
                 messages: normalized_chat_messages(messages, self.reasoning_history_field),
@@ -425,58 +440,13 @@ impl Provider for OpenAiCompatProvider {
             let body = self
                 .collect_body(response, None, "OpenAI-compatible response")
                 .await?;
-            let body = if !status.is_success() {
-                let text = utf8_body(&body, "OpenAI-compatible error response")?;
-                if reasoning_effort.is_some() && is_reasoning_effort_unsupported_error(text) {
-                    let retry_request = ChatRequest {
-                        reasoning_effort: None,
-                        ..request
-                    };
-                    let mut retry_http_request = self
-                        .client
-                        .post(format!("{}/chat/completions", self.base_url));
-                    if let Some(api_key) = api_key.as_deref() {
-                        retry_http_request = retry_http_request.bearer_auth(api_key);
-                    }
-                    let retry_response = cancel::race_timeout(
-                        retry_http_request.json(&retry_request).send(),
-                        None,
-                        self.initial_response_timeout(),
-                    )
-                    .await
-                    .map_err(|error| match error {
-                        WaitError::Cancelled => anyhow::anyhow!("aborted"),
-                        WaitError::TimedOut => {
-                            self.initial_response_timeout_error("OpenAI-compatible reasoning retry")
-                        }
-                    })?
-                    .context("OpenAI-compatible reasoning retry failed")?;
-                    let retry_status = retry_response.status();
-                    let retry_body = self
-                        .collect_body(
-                            retry_response,
-                            None,
-                            "OpenAI-compatible reasoning retry response",
-                        )
-                        .await?;
-                    if !retry_status.is_success() {
-                        return Err(provider_status_error(
-                            "OpenAI-compatible provider",
-                            retry_status,
-                            &retry_body,
-                        ));
-                    }
-                    retry_body
-                } else {
-                    return Err(provider_status_error(
-                        "OpenAI-compatible provider",
-                        status,
-                        &body,
-                    ));
-                }
-            } else {
-                body
-            };
+            if !status.is_success() {
+                return Err(openai_compatible_status_error(
+                    status,
+                    &body,
+                    reasoning_effort,
+                ));
+            }
 
             let body: ChatResponse = serde_json::from_slice(&body)
                 .context("failed to parse OpenAI-compatible provider response")?;
@@ -534,6 +504,7 @@ impl Provider for OpenAiCompatProvider {
                 .as_ref()
                 .map(ApiKeySource::resolve)
                 .transpose()?;
+            let reasoning_effort = openai_compatible_reasoning_effort(options.thinking);
             let mut response = send_openai_compat_stream_request(
                 self,
                 api_key.as_deref(),
@@ -585,52 +556,17 @@ impl Provider for OpenAiCompatProvider {
                                 "OpenAI-compatible retry error response",
                             )
                             .await?;
-                        return Err(provider_status_error(
-                            "OpenAI-compatible provider",
+                        return Err(openai_compatible_status_error(
                             retry_status,
                             &retry_body,
-                        ));
-                    }
-                } else if options.thinking.as_openai().is_some()
-                    && is_reasoning_effort_unsupported_error(text)
-                {
-                    response = send_openai_compat_stream_request(
-                        self,
-                        api_key.as_deref(),
-                        model,
-                        messages,
-                        tools,
-                        CompatStreamOptions {
-                            thinking: ThinkingLevel::Off,
-                            request: ProviderRequestOptions {
-                                cache_diagnostics: None,
-                                ..options
-                            },
-                            include_usage: self.stream_usage,
-                            cancelled: cancelled.as_ref(),
-                        },
-                    )
-                    .await?;
-                    let retry_status = response.status();
-                    if !retry_status.is_success() {
-                        let retry_body = self
-                            .collect_body(
-                                response,
-                                cancelled.as_ref(),
-                                "OpenAI-compatible reasoning retry error response",
-                            )
-                            .await?;
-                        return Err(provider_status_error(
-                            "OpenAI-compatible provider",
-                            retry_status,
-                            &retry_body,
+                            reasoning_effort,
                         ));
                     }
                 } else {
-                    return Err(provider_status_error(
-                        "OpenAI-compatible provider",
+                    return Err(openai_compatible_status_error(
                         status,
                         &body,
+                        reasoning_effort,
                     ));
                 }
             }
@@ -699,7 +635,7 @@ async fn send_openai_compat_stream_request(
         messages: normalized_chat_messages(messages, provider.reasoning_history_field),
         tools: openai_tools(tools),
         tool_choice: chat_tool_choice(tools, request_options.tool_choice),
-        reasoning_effort: thinking.as_openai(),
+        reasoning_effort: openai_compatible_reasoning_effort(thinking),
         stream: true,
         stream_options: include_usage.then_some(ChatStreamOptions {
             include_usage: true,
@@ -752,6 +688,23 @@ fn is_reasoning_effort_unsupported_error(text: &str) -> bool {
             || lower.contains("not permitted"))
 }
 
+fn openai_compatible_status_error(
+    status: StatusCode,
+    body: &[u8],
+    reasoning_effort: Option<&str>,
+) -> anyhow::Error {
+    let error = provider_status_error("OpenAI-compatible provider", status, body);
+    let Some(reasoning_effort) = reasoning_effort else {
+        return error;
+    };
+    if !is_reasoning_effort_unsupported_error(&String::from_utf8_lossy(body)) {
+        return error;
+    }
+    error.context(format!(
+        "OpenAI-compatible provider rejected reasoning_effort=\"{reasoning_effort}\"; Ferrum did not retry without it because that would change the requested thinking mode"
+    ))
+}
+
 pub struct OpenAiCodexProvider {
     base_url: String,
     auth_path: PathBuf,
@@ -802,7 +755,7 @@ impl Provider for OpenAiCodexProvider {
                 include: vec!["reasoning.encrypted_content"],
                 tools: codex_tools(_tools),
                 tool_choice: chat_tool_choice(_tools, options.tool_choice),
-                reasoning: options.thinking.as_codex().map(|effort| CodexReasoning {
+                reasoning: codex_reasoning_effort(options.thinking).map(|effort| CodexReasoning {
                     effort,
                     summary: "detailed",
                 }),
@@ -873,7 +826,7 @@ impl Provider for OpenAiCodexProvider {
                 include: vec!["reasoning.encrypted_content"],
                 tools: codex_tools(_tools),
                 tool_choice: chat_tool_choice(_tools, options.tool_choice),
-                reasoning: options.thinking.as_codex().map(|effort| CodexReasoning {
+                reasoning: codex_reasoning_effort(options.thinking).map(|effort| CodexReasoning {
                     effort,
                     summary: "detailed",
                 }),
@@ -3085,7 +3038,7 @@ mod tests {
     use serde_json::json;
     use std::{
         io::{Read, Write},
-        net::TcpListener,
+        net::{TcpListener, TcpStream},
         thread,
         time::Instant,
     };
@@ -3104,6 +3057,77 @@ mod tests {
             reasoning: None,
             parallel_tool_calls: false,
         }
+    }
+
+    fn read_http_request(stream: &mut TcpStream) -> Vec<u8> {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        let mut expected_len = None;
+        while request.len() < 64 * 1024 {
+            let bytes = stream.read(&mut buffer).unwrap();
+            if bytes == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..bytes]);
+            if expected_len.is_none()
+                && let Some(headers_end) = request.windows(4).position(|part| part == b"\r\n\r\n")
+            {
+                let headers_end = headers_end + 4;
+                let headers = String::from_utf8_lossy(&request[..headers_end]);
+                let content_len = headers.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                });
+                expected_len = Some(headers_end.saturating_add(content_len.unwrap_or(0)));
+            }
+            if expected_len.is_some_and(|expected| request.len() >= expected) {
+                break;
+            }
+        }
+        request
+    }
+
+    fn spawn_reasoning_rejection_server() -> (String, thread::JoinHandle<Vec<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let initial_deadline = Instant::now() + Duration::from_secs(5);
+            let mut settle_deadline = None;
+            let mut requests = Vec::new();
+            loop {
+                let deadline = settle_deadline.unwrap_or(initial_deadline);
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let (mut stream, _) = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(error) => panic!("reasoning rejection server accept failed: {error}"),
+                };
+                requests.push(read_http_request(&mut stream));
+                let body = br#"{"error":{"message":"invalid reasoning_effort value"}}"#;
+                write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                stream.write_all(body).unwrap();
+                stream.flush().unwrap();
+                settle_deadline = Some(Instant::now() + Duration::from_millis(250));
+            }
+            requests
+        });
+        (format!("http://{address}"), handle)
     }
 
     fn spawn_auth_server(
@@ -4899,6 +4923,171 @@ data: {"type":"response.completed","response":{"output":[]}}
             "invalid include_usage option"
         ));
         assert!(!is_stream_usage_unsupported_error("model is unavailable"));
+    }
+
+    #[test]
+    fn openai_compatible_reasoning_effort_is_exact_for_buffered_and_streaming_requests() {
+        let cases = [
+            (ThinkingLevel::Off, Some("none")),
+            (ThinkingLevel::Minimal, Some("minimal")),
+            (ThinkingLevel::Low, Some("low")),
+            (ThinkingLevel::Medium, Some("medium")),
+            (ThinkingLevel::High, Some("high")),
+            (ThinkingLevel::Xhigh, Some("xhigh")),
+            (ThinkingLevel::Max, Some("max")),
+        ];
+
+        for stream in [false, true] {
+            for (thinking, expected) in cases {
+                let request = ChatRequest {
+                    model: "m",
+                    messages: Vec::new(),
+                    tools: Vec::new(),
+                    tool_choice: None,
+                    reasoning_effort: openai_compatible_reasoning_effort(thinking),
+                    stream,
+                    stream_options: None,
+                };
+                let json = serde_json::to_value(request).unwrap();
+                assert_eq!(
+                    json.get("reasoning_effort")
+                        .and_then(|value| value.as_str()),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn codex_reasoning_effort_mapping_is_provider_specific() {
+        assert_eq!(codex_reasoning_effort(ThinkingLevel::Off), None);
+        assert_eq!(codex_reasoning_effort(ThinkingLevel::Minimal), Some("low"));
+        assert_eq!(codex_reasoning_effort(ThinkingLevel::Xhigh), Some("xhigh"));
+        assert_eq!(codex_reasoning_effort(ThinkingLevel::Max), Some("max"));
+    }
+
+    #[tokio::test]
+    async fn buffered_reasoning_rejection_does_not_retry_without_requested_effort() {
+        let (base_url, server) = spawn_reasoning_rejection_server();
+        let provider = OpenAiCompatProvider::new(None, base_url, false, false, None).unwrap();
+
+        let error = provider
+            .complete(
+                "test-model",
+                &[],
+                &[],
+                ProviderRequestOptions {
+                    thinking: ThinkingLevel::Xhigh,
+                    ..ProviderRequestOptions::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        let requests = server.join().unwrap();
+
+        assert_eq!(requests.len(), 1);
+        assert!(String::from_utf8_lossy(&requests[0]).contains("\"reasoning_effort\":\"xhigh\""));
+        assert!(
+            error
+                .to_string()
+                .contains("rejected reasoning_effort=\"xhigh\"")
+        );
+        assert!(error.to_string().contains("did not retry without it"));
+    }
+
+    #[tokio::test]
+    async fn streaming_reasoning_rejection_does_not_retry_without_requested_effort() {
+        let (base_url, server) = spawn_reasoning_rejection_server();
+        let provider = OpenAiCompatProvider::new(None, base_url, true, false, None).unwrap();
+        let mut events = Vec::new();
+
+        let error = provider
+            .complete_streaming(
+                "test-model",
+                &[],
+                &[],
+                ProviderRequestOptions {
+                    thinking: ThinkingLevel::Xhigh,
+                    ..ProviderRequestOptions::default()
+                },
+                &mut |event| events.push(event),
+                None,
+            )
+            .await
+            .unwrap_err();
+        let requests = server.join().unwrap();
+
+        assert!(events.is_empty());
+        assert_eq!(requests.len(), 1);
+        assert!(String::from_utf8_lossy(&requests[0]).contains("\"reasoning_effort\":\"xhigh\""));
+        assert!(
+            error
+                .to_string()
+                .contains("rejected reasoning_effort=\"xhigh\"")
+        );
+        assert!(error.to_string().contains("did not retry without it"));
+    }
+
+    #[tokio::test]
+    async fn buffered_off_sends_explicit_none_without_fallback() {
+        let (base_url, server) = spawn_reasoning_rejection_server();
+        let provider = OpenAiCompatProvider::new(None, base_url, false, false, None).unwrap();
+
+        let error = provider
+            .complete(
+                "test-model",
+                &[],
+                &[],
+                ProviderRequestOptions {
+                    thinking: ThinkingLevel::Off,
+                    ..ProviderRequestOptions::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        let requests = server.join().unwrap();
+
+        assert_eq!(requests.len(), 1);
+        assert!(String::from_utf8_lossy(&requests[0]).contains("\"reasoning_effort\":\"none\""));
+        assert!(
+            error
+                .to_string()
+                .contains("rejected reasoning_effort=\"none\"")
+        );
+        assert!(error.to_string().contains("did not retry without it"));
+    }
+
+    #[tokio::test]
+    async fn streaming_off_sends_explicit_none_without_fallback() {
+        let (base_url, server) = spawn_reasoning_rejection_server();
+        let provider = OpenAiCompatProvider::new(None, base_url, true, false, None).unwrap();
+        let mut events = Vec::new();
+
+        let error = provider
+            .complete_streaming(
+                "test-model",
+                &[],
+                &[],
+                ProviderRequestOptions {
+                    thinking: ThinkingLevel::Off,
+                    ..ProviderRequestOptions::default()
+                },
+                &mut |event| events.push(event),
+                None,
+            )
+            .await
+            .unwrap_err();
+        let requests = server.join().unwrap();
+
+        assert!(events.is_empty());
+        assert_eq!(requests.len(), 1);
+        assert!(String::from_utf8_lossy(&requests[0]).contains("\"reasoning_effort\":\"none\""));
+        assert!(
+            error
+                .to_string()
+                .contains("rejected reasoning_effort=\"none\"")
+        );
+        assert!(error.to_string().contains("did not retry without it"));
     }
 
     #[test]

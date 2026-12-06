@@ -94,6 +94,8 @@ stream_usage = true
 
 `streaming` and `stream_usage` default to `true` for OpenAI-compatible providers. If a provider rejects OpenAI's `stream_options.include_usage`, Ferrum retries the rejected request once without usage options and records estimated usage when provider usage is absent. Set `stream_usage = false` for providers known to reject usage-in-streaming options, to skip that compatibility retry. Set `streaming = false` for providers with incompatible streaming responses.
 
+Thinking-level mappings are provider-specific. OpenAI-compatible requests send `off` as `reasoning_effort = "none"` and every other selected level unchanged, including `xhigh` and `max`. This prevents an endpoint default from silently re-enabling reasoning. If the endpoint rejects that value, Ferrum reports the rejection instead of retrying with a different level or without reasoning. The Codex adapter omits reasoning for `off`, intentionally maps `minimal` to `low`, and leaves its other levels unchanged.
+
 Ferrum allows cleartext `http://` for loopback providers and authless endpoints. An authenticated non-loopback `http://` provider is rejected by default because it would expose the bearer credential in transit. Prefer HTTPS. If a trusted deployment explicitly requires authenticated remote cleartext HTTP, set `allow_insecure_http = true` in that provider entry.
 
 If top-level `model` is omitted, Ferrum uses the selected provider's `default_model`. A top-level `model` still takes precedence.

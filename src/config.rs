@@ -199,30 +199,6 @@ impl ThinkingLevel {
             Self::Max => "max",
         }
     }
-
-    pub fn as_openai(self) -> Option<&'static str> {
-        match self {
-            Self::Off => None,
-            Self::Minimal => Some("minimal"),
-            Self::Low => Some("low"),
-            Self::Medium => Some("medium"),
-            Self::High => Some("high"),
-            Self::Xhigh => Some("high"),
-            Self::Max => Some("max"),
-        }
-    }
-
-    pub fn as_codex(self) -> Option<&'static str> {
-        match self {
-            Self::Off => None,
-            Self::Minimal => Some("low"),
-            Self::Low => Some("low"),
-            Self::Medium => Some("medium"),
-            Self::High => Some("high"),
-            Self::Xhigh => Some("xhigh"),
-            Self::Max => Some("max"),
-        }
-    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -1431,11 +1407,9 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn max_thinking_level_round_trips_and_maps_to_providers() {
+    fn max_thinking_level_round_trips() {
         assert_eq!(ThinkingLevel::parse("max").unwrap(), ThinkingLevel::Max);
         assert_eq!(ThinkingLevel::Max.as_str(), "max");
-        assert_eq!(ThinkingLevel::Max.as_openai(), Some("max"));
-        assert_eq!(ThinkingLevel::Max.as_codex(), Some("max"));
         assert_eq!(
             serde_json::to_string(&ThinkingLevel::Max).unwrap(),
             "\"max\""

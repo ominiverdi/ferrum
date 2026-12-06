@@ -181,6 +181,8 @@ Provider entries:
 - `type = "openai-compatible"` uses Chat Completions with `base_url` and optional `api_key_env`.
 - `type = "fake"` is for local tests/offline mode.
 
+Provider adapters own explicit thinking-level wire mappings. OpenAI-compatible providers receive `none` for `off` and every other level unchanged; Ferrum never silently retries with a different or omitted `reasoning_effort`. Codex omits reasoning for `off`, preserves its intentional `minimal` to `low` mapping, and sends the other levels unchanged.
+
 Project policy:
 
 - The nearest ancestor `.ferrum/config.toml` is loaded for each canonical working directory, including each ACP session independently.
