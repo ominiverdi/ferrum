@@ -1,6 +1,6 @@
 # Resource and terminal boundaries
 
-This document defines Ferrum's resource-boundary contract for Codeberg issue #24.
+This document defines Ferrum's resource-boundary contract.
 Ferrum is host policy, not a sandbox: allowed tools, trusted local executables, decoders,
 and concurrent host processes retain the authority of the Ferrum user.
 
@@ -90,9 +90,8 @@ changes; it is not a directory sandbox.
 | Color routing | Redirected stdout does not inherit stderr TTY color state |
 | Loop guards | Alternating calls stop; changed results, edits, and waits break sequence adjacency; stream detection is UTF-8/chunk safe and ignores fenced code; recovery is bounded, discards partial signed reasoning, and respects user cancellation |
 
-## Finding disposition
+## Provenance
 
-Issue #24 covers H08, H38-H48, H52-H56, M18-M23, and M55. H40 was completed
-by issue #20's writable-root policy. Cancellation batching and descendant containment
-remain in issue #25; this issue only adds cancellation and deadlines to the native search
-operations named above.
+The contract was established by the v0.7.0 hardening work in issues #20, #24, and #25.
+Writable-root authority is described in [tool-authority.md](tool-authority.md). Command
+cancellation and descendant containment are described in [tools.md](tools.md#bash).

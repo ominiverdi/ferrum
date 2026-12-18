@@ -94,4 +94,4 @@ This is intentionally separate from `/usage` totals:
 
 These numbers do not need to match exactly.
 
-See [`context-accounting.md`](context-accounting.md) for the design note on how compaction boundaries affect current-context token accounting.
+See [`context-accounting.md`](context-accounting.md) for how compaction boundaries affect current-context token accounting.

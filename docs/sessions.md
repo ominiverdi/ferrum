@@ -202,4 +202,4 @@ Generated summaries are untrusted conversation data and are loaded with the user
 
 Manual compaction is skipped when there is nothing old enough to summarize or when the resulting context would not be smaller. Automatic compaction can force a fallback local summary if model-generated compaction fails while the session is over budget. Ferrum avoids retaining orphan tool results whose matching tool calls were summarized away.
 
-See [`context-accounting.md`](context-accounting.md) for the design note on compaction boundaries and stale provider usage.
+See [`context-accounting.md`](context-accounting.md) for the record of the compaction-boundary context-accounting fix.
