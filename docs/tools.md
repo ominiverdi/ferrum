@@ -55,13 +55,31 @@ Interactive shell shortcuts are separate from model tools: `!cmd` and `!!cmd` ar
 
 ## read
 
-Read text with optional 1-based `offset` and line `limit`, or inspect a PNG, JPEG, or WebP image:
+Read a text file, or inspect a PNG, JPEG, or WebP image.
+
+Text input:
+
+```json
+{
+  "path": "src/main.rs",
+  "offset": 1,
+  "limit": 100
+}
+```
+
+Notes:
+
+- `offset` is 1-based.
+- Output is bounded to 50 KiB while reading, including for a single huge line.
+- Leading blank lines are preserved and count toward `limit`.
+
+Image input:
 
 ```json
 {"path":"/tmp/screenshots/page.png"}
 ```
 
-Images are detected from file content and returned to the model as actual image content. Omit line arguments for images. Existing readable-root restrictions apply. Image validation and per-turn/session limits are shared with prompt attachments; unsupported models receive a tool error. Text reads retain their 50 KiB bound. See [images](images.md#model-requested-reads).
+Images are detected from file content and returned to the model as actual image content. Omit line arguments for images. Existing readable-root restrictions apply. Image validation and per-turn/session limits are shared with prompt attachments; unsupported models receive a tool error. See [images](images.md#model-requested-reads).
 
 ## show_image
 
@@ -125,26 +143,6 @@ Notes:
 - `limit` defaults to `20` and is capped at `100`.
 - Output is rendered as role/content text, not raw JSONL.
 - Search/read line numbers are stable for the session file.
-
-## read
-
-Read a text file.
-
-Input:
-
-```json
-{
-  "path": "src/main.rs",
-  "offset": 1,
-  "limit": 100
-}
-```
-
-Notes:
-
-- `offset` is 1-based.
-- Output is bounded to 50 KiB while reading, including for a single huge line.
-- Leading blank lines are preserved and count toward `limit`.
 
 ## write
 

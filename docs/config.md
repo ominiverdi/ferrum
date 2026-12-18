@@ -609,15 +609,10 @@ default_model = "example-model"
 export EXAMPLE_API_KEY=...
 ```
 
-Legacy shorthand provider names still support these environment variables:
+Legacy shorthand provider names still resolve without a `[providers]` entry:
 
 ```text
-OPENAI_API_KEY
-OPENAI_BASE_URL
-OPENAI_CODEX_BASE_URL
-OPENCODE_API_KEY
-OPENCODE_GO_BASE_URL
-OPENCODE_GO_API_KEY_ENV
-MINIMAX_API_KEY
-MINIMAX_BASE_URL
+openai, openai-compatible   OPENAI_API_KEY, OPENAI_BASE_URL
+openai-codex                OPENAI_CODEX_BASE_URL
+fake                        built-in fake provider, no credentials
 ```

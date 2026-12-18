@@ -87,6 +87,8 @@ Slash commands:
 - `/provider [name]`
 - `/mcp [on|off|status|list]`
 - `/colors [auto|on|off]`
+- `/palette [name]`
+- `/palettes`
 - `/thinking [off|minimal|low|medium|high|xhigh|max]`
 - `/safety [low|medium|high]`
 - `/diff [unified|compact|full|words|side_by_side]`
@@ -474,50 +476,51 @@ Skills are instructions, not trusted code. Ferrum does not automatically run ski
 
 ## Repository layout
 
-Current high-level layout:
+Top-level:
 
 ```text
 ferrum/
-  Cargo.toml
-  AGENTS.md
-  docs/
-  src/
-    main.rs
-    atomic_file.rs
-    cli.rs
-    config.rs
-    context.rs
-    mcp.rs
-    skills.rs
-    agent/
-      messages.rs
-      mod.rs
-      tools.rs
-    auth/
-      mod.rs
-      openai_codex.rs
-    providers/
-      fake.rs
-      mod.rs
-      openai.rs
-    session/
-      jsonl.rs
-      mod.rs
-    terminal_text.rs
-    tools/
-      bash.rs
-      edit.rs
-      find.rs
-      grep.rs
-      ls.rs
-      mod.rs
-      path.rs
-      read.rs
-      shell_guard.rs
-      shell_policy.rs
-      write.rs
-      write_policy.rs
+  Cargo.toml          package manifest and pinned dependencies
+  README.md           user entry point
+  AGENTS.md           repository working rules
+  bench/              local benchmark harness and tasks
+  docs/               user reference and design notes
+  palettes/           built-in color palettes, embedded at build time
+  scripts/            release, packaging, and documentation checks
+  src/                runtime source
 ```
+
+`src/` is grouped by responsibility:
+
+```text
+src/
+  main.rs                 process entry, CLI dispatch, mode selection
+  cli.rs                  argument definitions
+  config.rs               config, provider, palette, project-policy loading
+  context.rs              AGENTS.md and system-prompt assembly
+  session/                JSONL session storage, resume, and switching
+  agent/                  agent loop, messages, tool dispatch, compaction,
+                          loop guard, performance metrics, stream guard
+  providers/              provider adapters and shared HTTP transport
+  auth/                   OAuth storage and Codex login
+  tools/                  native tools, path policy, shell guard, write policy
+  mcp.rs, mcp/            MCP client, transport framing, tool namespacing
+  acp.rs                  ACP v1 stdio adapter
+  picker.rs               numbered searchable pickers
+  usage.rs                usage.jsonl accounting
+  ui_colors.rs            semantic palette and color rendering
+  atomic_file.rs          synced sibling-temp atomic replacement
+  persistence.rs          advisory file locks and durable record appends
+  process_containment.rs  cgroup-v2 and process-group cleanup
+  cancel.rs               cancellation flags and interruptible waits
+  skills.rs               skill discovery and expansion
+  login_setup.rs          interactive login setup
+  text_truncate.rs        bounded byte truncation
+  terminal_mode.rs        terminal mode helpers
+  terminal_text.rs        untrusted terminal text sanitization
+```
+
+This map describes directories and stable modules; browse `src/` for the current file list.
 
 ## Quality bar
 
