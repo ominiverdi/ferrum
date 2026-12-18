@@ -4,7 +4,7 @@ This document records a first investigation for issue #18: encrypted provider se
 
 ## Goal
 
-Ferrum currently relies on provider API keys coming from environment variables such as `OPENAI_API_KEY`, `MINIMAX_API_KEY`, and similar provider-specific env vars.
+Ferrum takes provider API keys from an environment variable named by `api_key_env` in the provider entry, or from an inline plaintext `api_key` in `config.toml`. Codex uses OAuth credentials in `~/.config/ferrum/auth.json` instead. The two provider key fields are mutually exclusive.
 
 That works well for:
 
@@ -210,7 +210,7 @@ Do not implement provider secrets yet.
 Current position:
 
 - keep issue #18 open
-- keep environment variables as the supported mechanism
+- keep environment variables as the primary supported mechanism; inline `api_key` remains plaintext config
 - invite community suggestions, especially from users with server-first workflows
 - revisit after more input and after a clearer backend choice
 
