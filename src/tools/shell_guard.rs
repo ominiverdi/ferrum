@@ -1,6 +1,8 @@
 use crate::{
     config::SafetyLevel,
-    tools::shell_policy::{assignment_changes_authority, evaluate_command, is_sensitive_path},
+    tools::shell_policy::{
+        assignment_changes_authority, evaluate_command, is_tier_independent_protected_path,
+    },
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -34,7 +36,10 @@ pub fn validate_with_policy(
     match evaluate_with_policy(command, cwd, writable_roots, safety) {
         ShellGuardDecision::Allow => Ok(()),
         ShellGuardDecision::Deny(reason) => {
-            anyhow::bail!("bash command rejected by execution policy: {reason}")
+            anyhow::bail!(
+                "bash command rejected by execution policy (active safety: {}): {reason}",
+                safety.as_str()
+            )
         }
     }
 }
@@ -42,7 +47,12 @@ pub fn validate_with_policy(
 #[cfg(test)]
 pub fn evaluate(command: &str, safety: SafetyLevel) -> ShellGuardDecision {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    evaluate_with_policy(command, &cwd, &[PathBuf::from("/")], safety)
+    evaluate_with_policy(
+        command,
+        &cwd,
+        &[PathBuf::from("."), PathBuf::from("/tmp")],
+        safety,
+    )
 }
 
 pub fn evaluate_with_policy(
@@ -174,11 +184,21 @@ fn inspect_statement(node: Node<'_>, context: &mut PolicyContext<'_>) -> Result<
             if matches!(context.safety, SafetyLevel::Low) {
                 inspect_low_authority_form(node, context)
             } else {
-                Err(format!("unsupported shell authority form: {}", node.kind()))
+                Err(format!(
+                    "unsupported shell authority form at active safety {}: {}; replace it with a direct command sequence",
+                    context.safety.as_str(),
+                    node.kind()
+                ))
             }
         }
-        "ERROR" => Err("invalid Bash syntax".to_string()),
-        _ => Err(format!("unsupported Bash syntax node: {}", node.kind())),
+        "ERROR" => {
+            Err("invalid Bash syntax; repair the incomplete or malformed command".to_string())
+        }
+        _ => Err(format!(
+            "unsupported Bash syntax node at active safety {}: {}; replace it with a direct command",
+            context.safety.as_str(),
+            node.kind()
+        )),
     }
 }
 
@@ -405,36 +425,62 @@ fn inspect_dynamic_descendants(
     match node.kind() {
         "process_substitution" => {
             if !matches!(context.safety, SafetyLevel::Low) {
-                return Err("process substitution is not statically authorized".to_string());
+                return Err(format!(
+                    "process substitution is not statically authorized at active safety {}: replace it with a direct command or argument",
+                    context.safety.as_str()
+                ));
             }
             return inspect_low_authority_form(node, context);
         }
         "command_substitution" => {
             if executable_position && !matches!(context.safety, SafetyLevel::Low) {
-                return Err("dynamic executable position".to_string());
+                let text = node_text(node, context.source)?;
+                return Err(format!(
+                    "dynamic executable position is not allowed at active safety {}: {} ({})",
+                    context.safety.as_str(),
+                    text,
+                    node.kind()
+                ));
             }
             return inspect_command_substitution(node, context);
         }
         "simple_expansion" | "expansion" | "arithmetic_expansion" => {
             let text = node_text(node, context.source)?;
             if executable_position && !matches!(context.safety, SafetyLevel::Low) {
-                return Err("dynamic executable position".to_string());
+                return Err(format!(
+                    "dynamic executable position is not allowed at active safety {}: {} ({})",
+                    context.safety.as_str(),
+                    text,
+                    node.kind()
+                ));
             }
             if text.to_ascii_uppercase().contains("IFS") {
-                return Err("IFS expansion changes shell tokenization".to_string());
+                return Err(
+                    "IFS expansion changes shell tokenization; remove IFS from dynamic shell words"
+                        .to_string(),
+                );
             }
             if !matches!(context.safety, SafetyLevel::Low)
                 && (matches!(context.safety, SafetyLevel::High)
                     || node.kind() != "simple_expansion")
             {
-                return Err(
-                    "dynamic shell expansion is not authorized at this safety tier".to_string(),
-                );
+                return Err(format!(
+                    "dynamic shell expansion is not authorized at active safety {}: {} ({})",
+                    context.safety.as_str(),
+                    text,
+                    node.kind()
+                ));
             }
         }
         "ansi_c_string" | "translated_string" | "extglob_pattern" | "brace_expression" => {
             if !matches!(context.safety, SafetyLevel::Low) {
-                return Err(format!("opaque shell word form: {}", node.kind()));
+                let text = node_text(node, context.source)?;
+                return Err(format!(
+                    "opaque shell word form is not authorized at active safety {}: {} ({})",
+                    context.safety.as_str(),
+                    text,
+                    node.kind()
+                ));
             }
         }
         _ => {}
@@ -452,7 +498,10 @@ fn inspect_command_substitution(
     context: &mut PolicyContext<'_>,
 ) -> Result<(), String> {
     if !matches!(context.safety, SafetyLevel::Low) {
-        return Err("command substitution is not authorized at this safety tier".to_string());
+        return Err(format!(
+            "command substitution is not authorized at active safety {}; replace it with a direct command or argument",
+            context.safety.as_str()
+        ));
     }
     inspect_named_children(node, context)
 }
@@ -507,31 +556,38 @@ fn inspect_redirect(node: Node<'_>, context: &mut PolicyContext<'_>) -> Result<(
     {
         return Ok(());
     }
-    let destination = node
-        .child_by_field_name("destination")
-        .ok_or_else(|| "output redirection has no static destination".to_string())?;
+    let destination = node.child_by_field_name("destination").ok_or_else(|| {
+        "output redirection has no static destination; provide a literal output path".to_string()
+    })?;
     if word_has_dynamic_or_glob(destination, context.source)? {
         if matches!(context.safety, SafetyLevel::Low) {
             return Ok(());
         }
-        return Err("dynamic output redirection target".to_string());
+        let text = node_text(destination, context.source)?;
+        return Err(format!(
+            "dynamic output redirection target is not authorized at active safety {}: {}; replace it with a literal output path",
+            context.safety.as_str(),
+            text
+        ));
     }
     let destination = decode_shell_word(node_text(destination, context.source)?)?;
     if destination == "/dev/null" || destination == "&1" || destination == "&2" {
         return Ok(());
     }
+    let resolved = crate::tools::path::resolve_to_cwd(&destination, context.cwd)
+        .map_err(|error| error.to_string())?;
+    if is_tier_independent_protected_path(&resolved.to_string_lossy()) {
+        return Err(format!(
+            "output redirection target is protected at every safety tier: {destination} (resolved to {})",
+            resolved.display()
+        ));
+    }
     if matches!(context.safety, SafetyLevel::High) {
-        return Err("output redirection is not authorized at high safety".to_string());
+        return Err(format!(
+            "output redirection to {destination} is not authorized at active safety high; ask the user to run /safety medium or /safety low if filesystem mutation is intended"
+        ));
     }
-    if is_sensitive_path(&destination.to_ascii_lowercase())
-        && (!matches!(context.safety, SafetyLevel::Low)
-            || crate::tools::shell_policy::is_tier_independent_protected_path(
-                &destination.to_ascii_lowercase(),
-            ))
-    {
-        return Err("output redirection targets a sensitive path".to_string());
-    }
-    validate_shell_path(&destination, context)
+    validate_shell_path(&resolved, context)
 }
 
 fn word_has_dynamic_or_glob(node: Node<'_>, source: &[u8]) -> Result<bool, String> {
@@ -631,14 +687,12 @@ fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> Result<&'a str, String> {
         .map_err(|_| "Bash syntax contains invalid UTF-8 offsets".to_string())
 }
 
-fn validate_shell_path(path: &str, context: &PolicyContext<'_>) -> Result<(), String> {
-    let resolved =
-        crate::tools::path::resolve_to_cwd(path, context.cwd).map_err(|error| error.to_string())?;
+fn validate_shell_path(path: &Path, context: &PolicyContext<'_>) -> Result<(), String> {
     let validation = if matches!(context.safety, SafetyLevel::Low) {
-        crate::tools::write_policy::validate_mutation_target(&resolved, context.cwd)
+        crate::tools::write_policy::validate_mutation_target(path, context.cwd)
     } else {
         crate::tools::write_policy::validate_mutation_path(
-            &resolved,
+            path,
             context.cwd,
             context.writable_roots,
         )
@@ -832,6 +886,82 @@ mod tests {
             SafetyLevel::Medium,
             false,
         );
+    }
+
+    #[test]
+    fn low_safety_allows_absolute_project_archive_probe() {
+        let command = "mkdir -p /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool && echo test > /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool/probe.txt && tar -cf /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool/probe.tar -C /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool probe.txt && tar -xf /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool/probe.tar -C /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool && echo EXTRACT_OK && cat /home/ominiverdi/github/ominiverdi/ominiverdi-local/machines/tinta/tinta-client/zigtool/probe.txt";
+        assert_allowed_at(command, SafetyLevel::Low);
+    }
+
+    #[test]
+    fn medium_safety_allows_absolute_project_archive_probe_inside_writable_root() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("machines/tinta/tinta-client/zigtool");
+        let command = format!(
+            "mkdir -p {0} && echo test > {0}/probe.txt && tar -cf {0}/probe.tar -C {0} probe.txt && tar -xf {0}/probe.tar -C {0} && echo EXTRACT_OK && cat {0}/probe.txt",
+            directory.display()
+        );
+
+        assert_policy_decision(
+            &command,
+            root.path(),
+            &[PathBuf::from(".")],
+            SafetyLevel::Medium,
+            true,
+        );
+    }
+
+    #[test]
+    fn rejection_reports_active_safety_target_and_remediation() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("probe.txt");
+        let command = format!("printf test > {}", target.display());
+        let error = validate_with_policy(
+            &command,
+            root.path(),
+            &[PathBuf::from(".")],
+            SafetyLevel::Medium,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("active safety: medium"), "{error}");
+        assert!(error.contains(&target.display().to_string()), "{error}");
+        assert!(
+            error.contains("outside configured writable roots"),
+            "{error}"
+        );
+        assert!(error.contains("run /safety low"), "{error}");
+
+        let protected = validate_with_policy(
+            "printf bad > /etc/hosts",
+            root.path(),
+            &[PathBuf::from(".")],
+            SafetyLevel::Low,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(protected.contains("active safety: low"), "{protected}");
+        assert!(protected.contains("/etc/hosts"), "{protected}");
+        assert!(
+            protected.contains("protected at every safety tier"),
+            "{protected}"
+        );
+
+        let high_target = root.path().join("probe.txt");
+        let high = validate_with_policy(
+            &format!("printf test > {}", high_target.display()),
+            root.path(),
+            &[PathBuf::from(".")],
+            SafetyLevel::High,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(high.contains("active safety: high"), "{high}");
+        assert!(high.contains(&high_target.display().to_string()), "{high}");
+        assert!(high.contains("run /safety medium or /safety low"), "{high}");
     }
 
     #[test]
@@ -1064,6 +1194,19 @@ mod tests {
     fn normalizes_sensitive_paths_and_rejects_destructive_globs() {
         for command in ["rm -rf /tmp/../etc", "rm -rf /./etc", "rm -rf /e*"] {
             assert_denied_at(command, SafetyLevel::Low);
+        }
+        for command in [
+            "rm -rf ../../etc",
+            "cp payload ../../etc",
+            "tar -xf archive.tar -C ../../etc",
+        ] {
+            assert_policy_decision(
+                command,
+                Path::new("/tmp/work"),
+                &[PathBuf::from(".")],
+                SafetyLevel::Low,
+                false,
+            );
         }
     }
 

@@ -83,7 +83,10 @@ fn evaluate_command_inner(
         if matches!(safety, SafetyLevel::Low) {
             return None;
         }
-        return Some("dynamic executable position".to_string());
+        return Some(format!(
+            "dynamic executable position is not allowed at active safety {}: {first}",
+            safety.as_str()
+        ));
     }
     let base = command_name(first).to_ascii_lowercase();
     let args = &command[1..];
@@ -124,28 +127,46 @@ fn evaluate_command_inner(
     }
 
     if !matches!(safety, SafetyLevel::Low) && base == "xargs" {
-        return Some("indirect command execution through xargs".to_string());
+        return Some(format!(
+            "indirect command execution through xargs is not allowed at active safety {}: {}",
+            safety.as_str(),
+            base
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low) && is_shell_control_word(&base) {
-        return Some("shell compound control syntax".to_string());
+        return Some(format!(
+            "shell compound control syntax is not allowed at active safety {}: {}",
+            safety.as_str(),
+            base
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low)
         && base == "busybox"
         && args.first().is_some_and(|arg| is_shell_interpreter(arg))
     {
-        return Some("shell interpreter invocation".to_string());
+        return Some(format!(
+            "shell interpreter invocation is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.first().unwrap_or(&base)
+        ));
     }
 
     if matches!(safety, SafetyLevel::Medium | SafetyLevel::High)
         && script_interpreter_execution(&base, args)
     {
-        return Some("script interpreter invocation".to_string());
+        return Some(format!(
+            "script interpreter invocation is not allowed at active safety {}: {}",
+            safety.as_str(),
+            base
+        ));
     }
 
     if matches!(safety, SafetyLevel::High) && generated_code_execution(&base, args) {
-        return Some("generated code execution command".to_string());
+        return Some(format!(
+            "generated code execution is not allowed at active safety high: {base}; ask the user to run /safety medium or /safety low if this build or execution is intended",
+        ));
     }
 
     if base.starts_with("mkfs") {
@@ -156,23 +177,34 @@ fn evaluate_command_inner(
         base.as_str(),
         "sudo" | "su" | "doas" | "pkexec" | "run0" | "runuser"
     ) {
-        return Some("privilege escalation command".to_string());
+        return Some(format!(
+            "privilege escalation command is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if is_dynamic_shell_builtin(&base) && !matches!(safety, SafetyLevel::Low) {
-        return Some("dynamic shell execution command".to_string());
+        return Some(format!(
+            "dynamic shell execution is not allowed at active safety {}: {}",
+            safety.as_str(),
+            base
+        ));
     }
 
-    if base == "rm" && dangerous_rm(args, safety) {
-        return Some("destructive rm command".to_string());
-    }
-
-    if base == "dd" && dangerous_dd(args, safety) {
-        return Some("dd output write command".to_string());
+    if base == "rm" && dangerous_rm(args) {
+        return Some(format!(
+            "destructive rm command is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
     if base == "chmod" && dangerous_chmod(args, safety) {
-        return Some("dangerous chmod command".to_string());
+        return Some(format!(
+            "dangerous chmod command is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
     if base == "chown"
@@ -180,21 +212,33 @@ fn evaluate_command_inner(
             .iter()
             .any(|arg| arg.to_ascii_lowercase().contains("root"))
     {
-        return Some("dangerous chown command".to_string());
+        return Some(format!(
+            "dangerous chown command is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low) && is_shell_interpreter(&base) {
-        return Some("shell interpreter invocation".to_string());
+        return Some(format!(
+            "shell interpreter invocation is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if matches!(safety, SafetyLevel::Medium | SafetyLevel::High)
         && is_inline_script_interpreter(&base, args)
     {
-        return Some("inline script interpreter invocation".to_string());
+        return Some(format!(
+            "inline script interpreter invocation is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if matches!(safety, SafetyLevel::High) && is_network_tool(&base, args) {
-        return Some("network-capable command".to_string());
+        return Some(format!(
+            "network-capable command is not allowed at active safety high: {base}; ask the user to run /safety medium or /safety low if network access is intended",
+        ));
     }
 
     if let Some(reason) = mutation_policy_reason(&base, args, safety, cwd, writable_roots) {
@@ -205,18 +249,28 @@ fn evaluate_command_inner(
         && base == "base64"
         && args.iter().any(|arg| arg == "-d" || arg == "--decode")
     {
-        return Some("encoded command decoding".to_string());
+        return Some(format!(
+            "encoded command decoding is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low) && base == "xxd" && args.iter().any(|arg| arg == "-r") {
-        return Some("hex decoding command".to_string());
+        return Some(format!(
+            "hex decoding command is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low)
         && ((base == "echo" && args.iter().any(|arg| arg == "-e")) || base == "printf")
         && all.iter().any(|arg| contains_escape_sequence(arg))
     {
-        return Some("escape-sequence command construction".to_string());
+        return Some(format!(
+            "escape-sequence command construction is not allowed at active safety {}: {}",
+            safety.as_str(),
+            base
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low)
@@ -228,43 +282,47 @@ fn evaluate_command_inner(
             )
         })
     {
-        return Some("find command with execution or deletion action".to_string());
+        return Some(format!(
+            "find command with execution or deletion action is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if base == "tar" && dangerous_tar(args, safety) {
-        return Some("archive extraction to sensitive path".to_string());
+        return Some(format!(
+            "archive command execution hook is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
-    if base == "install" && dangerous_install(args, safety) {
-        return Some("privileged install command".to_string());
-    }
-
-    if base == "sed" && dangerous_sed(args, safety) {
-        return Some("in-place edit of sensitive file".to_string());
-    }
-
-    if matches!(base.as_str(), "cp" | "mv")
-        && args.iter().any(|arg| {
-            let arg = arg.to_ascii_lowercase();
-            is_tier_independent_protected_path(&arg)
-                || !matches!(safety, SafetyLevel::Low) && is_sensitive_path(&arg)
-        })
-    {
-        return Some("file operation targeting sensitive path".to_string());
+    if base == "install" && dangerous_install(args) {
+        return Some(format!(
+            "privileged install mode is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low)
         && base == "history"
         && args.iter().any(|arg| arg == "-c")
     {
-        return Some("history clearing command".to_string());
+        return Some(format!(
+            "history clearing command is not allowed at active safety {}: {base}",
+            safety.as_str()
+        ));
     }
 
     if !matches!(safety, SafetyLevel::Low)
         && base == "unset"
         && args.iter().any(|arg| arg.contains("HIST"))
     {
-        return Some("history environment manipulation".to_string());
+        return Some(format!(
+            "history environment manipulation is not allowed at active safety {}: {}",
+            safety.as_str(),
+            args.join(" ")
+        ));
     }
 
     None
@@ -521,7 +579,10 @@ fn mutation_policy_reason(
         "rm" | "rmdir" | "unlink" | "shred" | "mkdir" | "touch" | "truncate" => {
             targets.extend(positional_operands(args));
         }
-        "mv" => targets.extend(positional_operands(args)),
+        "mv" => {
+            collect_option_values(args, &["-t", "--target-directory"], &mut targets);
+            targets.extend(positional_operands(args));
+        }
         "cp" | "ln" | "install" => {
             collect_option_values(args, &["-t", "--target-directory"], &mut targets);
             if targets.is_empty() {
@@ -565,16 +626,26 @@ fn mutation_policy_reason(
                 targets.push(target);
             }
         }
-        "tar"
-            if args.iter().any(|arg| {
-                arg == "-x"
-                    || arg == "--extract"
-                    || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('x'))
-            }) =>
-        {
-            collect_option_values(args, &["-C", "--directory"], &mut targets);
-            if targets.is_empty() {
-                targets.push(".");
+        "tar" => {
+            let extracts = tar_has_operation(args, 'x', "--extract");
+            if extracts {
+                collect_option_values(args, &["-C", "--directory"], &mut targets);
+                if targets.is_empty() {
+                    targets.push(".");
+                }
+            }
+            if ['c', 'r', 'u', 'A'].iter().any(|short| {
+                let long = match short {
+                    'c' => "--create",
+                    'r' => "--append",
+                    'u' => "--update",
+                    'A' => "--concatenate",
+                    _ => unreachable!(),
+                };
+                tar_has_operation(args, *short, long)
+            }) || args.iter().any(|arg| arg == "--delete")
+            {
+                collect_tar_archive_paths(args, &mut targets);
             }
         }
         _ => return None,
@@ -583,23 +654,44 @@ fn mutation_policy_reason(
     if targets.is_empty() {
         return None;
     }
-    if matches!(safety, SafetyLevel::High) {
-        return Some(format!(
-            "filesystem mutation command is not authorized at high safety: {command}"
-        ));
-    }
+    let mut resolved_targets = Vec::with_capacity(targets.len());
     for target in targets {
-        if shell_path_is_dynamic(target) {
-            if matches!(safety, SafetyLevel::Low) {
-                continue;
-            }
+        if is_tier_independent_protected_path(target) {
             return Some(format!(
-                "dynamic mutation target is not authorized: {target}"
+                "mutation target is protected at every safety tier: {target}"
             ));
+        }
+        if shell_path_is_dynamic(target) {
+            resolved_targets.push((target, None));
+            continue;
         }
         let resolved = match crate::tools::path::resolve_to_cwd(target, cwd) {
             Ok(path) => path,
             Err(error) => return Some(error.to_string()),
+        };
+        if is_tier_independent_protected_path(&resolved.to_string_lossy()) {
+            return Some(format!(
+                "mutation target is protected at every safety tier: {target} (resolved to {})",
+                resolved.display()
+            ));
+        }
+        resolved_targets.push((target, Some(resolved)));
+    }
+    if matches!(safety, SafetyLevel::High) {
+        return Some(format!(
+            "filesystem mutation target is not authorized at active safety high: {} (command: {command}); ask the user to run /safety medium or /safety low if filesystem mutation is intended",
+            resolved_targets[0].0
+        ));
+    }
+    for (target, resolved) in resolved_targets {
+        let Some(resolved) = resolved else {
+            if matches!(safety, SafetyLevel::Low) {
+                continue;
+            }
+            return Some(format!(
+                "dynamic mutation target is not authorized at active safety {}: {target} (command: {command}); replace it with a literal path",
+                safety.as_str()
+            ));
         };
         let validation = if matches!(safety, SafetyLevel::Low) {
             crate::tools::write_policy::validate_mutation_target(&resolved, cwd)
@@ -628,6 +720,49 @@ fn positional_operands(args: &[String]) -> Vec<&str> {
     operands
 }
 
+fn tar_has_operation(args: &[String], short: char, long: &str) -> bool {
+    args.iter().any(|arg| {
+        arg == long
+            || arg.starts_with('-')
+                && !arg.starts_with("--")
+                && arg[1..].chars().any(|option| option == short)
+    }) || args
+        .first()
+        .is_some_and(|arg| !arg.starts_with('-') && arg.chars().any(|option| option == short))
+}
+
+fn collect_tar_archive_paths<'a>(args: &'a [String], output: &mut Vec<&'a str>) {
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if matches!(arg.as_str(), "-f" | "--file")
+            && let Some(value) = args.get(index + 1)
+        {
+            output.push(value);
+            index += 2;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--file=") {
+            output.push(value);
+            index += 1;
+            continue;
+        }
+        if (arg.starts_with('-') && !arg.starts_with("--") || index == 0)
+            && let Some(option_index) = arg.trim_start_matches('-').find('f')
+        {
+            let option_offset = usize::from(arg.starts_with('-'));
+            let value = &arg[option_index + option_offset + 1..];
+            if !value.is_empty() {
+                output.push(value);
+            } else if let Some(value) = args.get(index + 1) {
+                output.push(value);
+                index += 1;
+            }
+        }
+        index += 1;
+    }
+}
+
 fn collect_option_values<'a>(args: &'a [String], options: &[&str], output: &mut Vec<&'a str>) {
     let mut index = 0;
     while index < args.len() {
@@ -643,6 +778,17 @@ fn collect_option_values<'a>(args: &'a [String], options: &[&str], output: &mut 
             && options.contains(&option)
         {
             output.push(value);
+            index += 1;
+            continue;
+        }
+        if let Some(option) = options
+            .iter()
+            .filter(|option| !option.starts_with("--") && arg.starts_with(**option))
+            .max_by_key(|option| option.len())
+            && let Some(value) = arg.strip_prefix(option)
+            && !value.is_empty()
+        {
+            output.push(value);
         }
         index += 1;
     }
@@ -652,7 +798,7 @@ fn shell_path_is_dynamic(path: &str) -> bool {
     path.contains(['$', '`', '*', '?', '[', '{'])
 }
 
-fn dangerous_rm(args: &[String], safety: SafetyLevel) -> bool {
+fn dangerous_rm(args: &[String]) -> bool {
     let lower_args = args
         .iter()
         .map(|arg| arg.to_ascii_lowercase())
@@ -665,13 +811,9 @@ fn dangerous_rm(args: &[String], safety: SafetyLevel) -> bool {
         .iter()
         .any(|arg| arg == "-r" || arg == "-R" || arg == "--recursive")
         && lower_args.iter().any(|arg| arg == "-f" || arg == "--force"));
-    let has_dangerous_path = lower_args.iter().any(|arg| {
-        if matches!(safety, SafetyLevel::Low) {
-            is_tier_independent_protected_path(arg)
-        } else {
-            is_sensitive_path(arg)
-        }
-    });
+    let has_dangerous_path = lower_args
+        .iter()
+        .any(|arg| is_tier_independent_protected_path(arg));
     let has_dynamic_absolute_path = lower_args
         .iter()
         .any(|arg| arg.starts_with('/') && arg.contains(['*', '?', '[']));
@@ -693,6 +835,7 @@ fn is_catastrophic_path(arg: &str) -> bool {
             | "/etc/passwd"
             | "/etc/shadow"
             | "/etc/sudoers"
+            | "/etc/hosts"
             | "/usr"
             | "/bin"
             | "/sbin"
@@ -717,55 +860,6 @@ pub(super) fn is_tier_independent_protected_path(arg: &str) -> bool {
         || ["/dev/", "/proc/", "/sys/", "/boot/"]
             .iter()
             .any(|prefix| normalized.starts_with(prefix))
-}
-
-pub(super) fn is_sensitive_path(arg: &str) -> bool {
-    let normalized = normalize_shell_path(arg);
-    let arg = normalized.as_str();
-    matches!(
-        arg,
-        "/" | "/etc/passwd"
-            | "/etc/shadow"
-            | "/etc/sudoers"
-            | "/etc/hosts"
-            | "/etc"
-            | "/usr"
-            | "/bin"
-            | "/sbin"
-            | "/boot"
-            | "/sys"
-            | "/proc"
-            | "/dev"
-            | "/lib"
-            | "/lib64"
-            | "/home"
-            | "/var"
-            | "/opt"
-            | "~/.ssh"
-            | "~/.aws"
-            | "~/.vault"
-            | "~/.config/ferrum"
-    ) || [
-        "/etc/",
-        "/usr/",
-        "/bin/",
-        "/sbin/",
-        "/boot/",
-        "/sys/",
-        "/proc/",
-        "/dev/",
-        "/lib/",
-        "/lib64/",
-        "/home/",
-        "/var/",
-        "/opt/",
-        "~/.ssh",
-        "~/.aws",
-        "~/.vault",
-        "~/.config/ferrum",
-    ]
-    .iter()
-    .any(|prefix| arg.starts_with(prefix))
 }
 
 pub(super) fn is_protected_credential_path(arg: &str) -> bool {
@@ -839,116 +933,30 @@ fn octal_mode_has_special_bits(mode: &str) -> bool {
     u32::from_str_radix(mode, 8).is_ok_and(|value| value & 0o7000 != 0)
 }
 
-fn dangerous_dd(args: &[String], safety: SafetyLevel) -> bool {
-    args.iter().any(|arg| {
-        arg.strip_prefix("of=").is_some_and(|target| {
-            matches!(safety, SafetyLevel::High)
-                || if matches!(safety, SafetyLevel::Low) {
-                    is_tier_independent_protected_path(target)
-                } else {
-                    is_sensitive_path(&target.to_ascii_lowercase())
-                }
-        })
-    })
-}
-
 fn dangerous_tar(args: &[String], safety: SafetyLevel) -> bool {
-    if !matches!(safety, SafetyLevel::Low)
-        && args.iter().any(|arg| {
+    !matches!(safety, SafetyLevel::Low)
+        && (args.iter().any(|arg| {
             arg == "--to-command"
                 || arg.starts_with("--to-command=")
                 || arg == "--checkpoint-action"
                 || arg.starts_with("--checkpoint-action=exec=")
-        })
-    {
-        return true;
-    }
-    !matches!(safety, SafetyLevel::Low)
-        && args.windows(2).any(|pair| {
+        }) || args.windows(2).any(|pair| {
             matches!(pair[0].as_str(), "--to-command" | "--checkpoint-action")
                 && (pair[0] == "--to-command" || pair[1].starts_with("exec="))
-        })
-        || {
-            let has_extract = args.iter().any(|arg| {
-                arg == "-x"
-                    || arg == "--extract"
-                    || (arg.starts_with('-') && arg.contains('x') && !arg.starts_with("--"))
-            });
-            has_extract
-                && if matches!(safety, SafetyLevel::Low) {
-                    option_targets_tier_independent_protected_path(args, "-C")
-                        || option_targets_tier_independent_protected_path(args, "--directory")
-                } else {
-                    option_targets_sensitive_path(args, "-C")
-                        || option_targets_sensitive_path(args, "--directory")
-                }
-        }
+        }))
 }
 
-fn dangerous_install(args: &[String], safety: SafetyLevel) -> bool {
-    let has_privileged_mode = args
-        .windows(2)
+fn dangerous_install(args: &[String]) -> bool {
+    args.windows(2)
         .any(|pair| matches!(pair[0].as_str(), "-m" | "--mode") && is_privileged_mode(&pair[1]))
         || args.iter().any(|arg| {
             arg.strip_prefix("--mode=").is_some_and(is_privileged_mode)
                 || arg.starts_with("-m") && is_privileged_mode(&arg[2..])
-        });
-    has_privileged_mode
-        || args
-            .iter()
-            .any(|arg| is_tier_independent_protected_path(&arg.to_ascii_lowercase()))
-        || !matches!(safety, SafetyLevel::Low) && file_operation_targets_sensitive_path(args)
+        })
 }
 
 fn is_privileged_mode(mode: &str) -> bool {
     mode.contains("+s") || octal_mode_has_special_bits(mode)
-}
-
-fn dangerous_sed(args: &[String], safety: SafetyLevel) -> bool {
-    let has_in_place = args.iter().any(|arg| {
-        arg == "-i"
-            || arg.starts_with("-i")
-            || arg == "--in-place"
-            || arg.starts_with("--in-place=")
-    });
-    has_in_place
-        && args.iter().any(|arg| {
-            let arg = arg.to_ascii_lowercase();
-            is_sensitive_path(&arg)
-                && (!matches!(safety, SafetyLevel::Low) || is_tier_independent_protected_path(&arg))
-        })
-}
-
-fn file_operation_targets_sensitive_path(args: &[String]) -> bool {
-    args.iter()
-        .map(|arg| arg.to_ascii_lowercase())
-        .any(|arg| is_sensitive_path(&arg))
-}
-
-fn option_targets_sensitive_path(args: &[String], option: &str) -> bool {
-    args.windows(2)
-        .any(|pair| pair[0] == option && is_sensitive_path(&pair[1].to_ascii_lowercase()))
-        || args.iter().any(|arg| {
-            arg.strip_prefix(&format!("{option}="))
-                .or_else(|| {
-                    arg.strip_prefix(option)
-                        .filter(|suffix| !suffix.is_empty() && !option.starts_with("--"))
-                })
-                .is_some_and(|suffix| is_sensitive_path(&suffix.to_ascii_lowercase()))
-        })
-}
-
-fn option_targets_tier_independent_protected_path(args: &[String], option: &str) -> bool {
-    args.windows(2)
-        .any(|pair| pair[0] == option && is_tier_independent_protected_path(&pair[1]))
-        || args.iter().any(|arg| {
-            arg.strip_prefix(&format!("{option}="))
-                .or_else(|| {
-                    arg.strip_prefix(option)
-                        .filter(|suffix| !suffix.is_empty() && !option.starts_with("--"))
-                })
-                .is_some_and(is_tier_independent_protected_path)
-        })
 }
 
 fn is_shell_control_word(word: &str) -> bool {

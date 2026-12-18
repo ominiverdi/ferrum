@@ -24,7 +24,7 @@ pub fn validate_read_path(path: &Path, cwd: &Path, roots: &[PathBuf]) -> Result<
         .collect::<Vec<_>>()
         .join(", ");
     anyhow::bail!(
-        "read path {} is outside configured readable roots [{}]",
+        "read path {} is outside configured readable roots [{}]; ask the user to configure the required root in trusted project config",
         path.display(),
         rendered
     )
@@ -45,7 +45,7 @@ pub fn validate_mutation_path(path: &Path, cwd: &Path, roots: &[PathBuf]) -> Res
         .collect::<Vec<_>>()
         .join(", ");
     anyhow::bail!(
-        "mutation path {} is outside configured writable roots [{}]",
+        "mutation path {} is outside configured writable roots [{}]; use a path inside a writable root, configure the required root, or ask the user to run /safety low for broad host mutation",
         path.display(),
         rendered
     )
@@ -94,7 +94,7 @@ fn reject_protected_credential_target(path: &Path) -> Result<()> {
             ));
     if protected_credentials || protected_system {
         anyhow::bail!(
-            "mutation target is protected system or credential state: {}",
+            "mutation target is protected system or credential state at every safety tier: {}; choose an unprotected path",
             path.display()
         );
     }
@@ -108,8 +108,9 @@ fn resolved_mutation_target(path: &Path, cwd: &Path) -> Result<PathBuf> {
         && metadata.nlink() > 1
     {
         anyhow::bail!(
-            "mutation target has multiple hard links and is not authorized: {}",
-            path.display()
+            "mutation target has multiple hard links and is not authorized at any safety tier: {} ({})",
+            path.display(),
+            target.display()
         );
     }
     canonicalize_with_missing_tail(&target)

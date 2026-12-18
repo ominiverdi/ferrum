@@ -243,34 +243,20 @@ pub fn validate_before_permission(
             Ok(true)
         }
         "write" => {
-            if matches!(safety, SafetyLevel::High) {
-                anyhow::bail!("write tool is not authorized at high safety");
-            }
             let path = required_str(input, "path")?;
             required_str(input, "content")?;
             let resolved = path::resolve_to_cwd(path, cwd)?;
-            if matches!(safety, SafetyLevel::Low) {
-                write_policy::validate_mutation_target(&resolved, cwd)?;
-            } else {
-                write_policy::validate_mutation_path(&resolved, cwd, writable_roots)?;
-            }
+            validate_native_mutation("write", &resolved, cwd, safety, writable_roots)?;
             Ok(true)
         }
         "edit" => {
-            if matches!(safety, SafetyLevel::High) {
-                anyhow::bail!("edit tool is not authorized at high safety");
-            }
             let path = required_str(input, "path")?;
             let edits = input
                 .get("edits")
                 .ok_or_else(|| anyhow::anyhow!("missing required field: edits"))?;
             let _: Vec<edit::EditSpec> = serde_json::from_value(edits.clone())?;
             let resolved = path::resolve_to_cwd(path, cwd)?;
-            if matches!(safety, SafetyLevel::Low) {
-                write_policy::validate_mutation_target(&resolved, cwd)?;
-            } else {
-                write_policy::validate_mutation_path(&resolved, cwd, writable_roots)?;
-            }
+            validate_native_mutation("edit", &resolved, cwd, safety, writable_roots)?;
             Ok(true)
         }
         "read" | "grep" | "find" => {
@@ -399,34 +385,20 @@ pub async fn execute_with_cancel_and_policy(
             Ok(render_wait_output(&output))
         }
         "write" => {
-            if matches!(safety, SafetyLevel::High) {
-                anyhow::bail!("write tool is not authorized at high safety");
-            }
             let path = required_str(input, "path")?;
             let content = required_str(input, "content")?;
             let resolved = path::resolve_to_cwd(path, cwd)?;
-            if matches!(safety, SafetyLevel::Low) {
-                write_policy::validate_mutation_target(&resolved, cwd)?;
-            } else {
-                write_policy::validate_mutation_path(&resolved, cwd, writable_roots)?;
-            }
+            validate_native_mutation("write", &resolved, cwd, safety, writable_roots)?;
             write::write_text(&resolved, content)
         }
         "edit" => {
-            if matches!(safety, SafetyLevel::High) {
-                anyhow::bail!("edit tool is not authorized at high safety");
-            }
             let path = required_str(input, "path")?;
             let edits_value = input
                 .get("edits")
                 .ok_or_else(|| anyhow::anyhow!("missing required field: edits"))?;
             let edits: Vec<edit::EditSpec> = serde_json::from_value(edits_value.clone())?;
             let resolved = path::resolve_to_cwd(path, cwd)?;
-            if matches!(safety, SafetyLevel::Low) {
-                write_policy::validate_mutation_target(&resolved, cwd)?;
-            } else {
-                write_policy::validate_mutation_path(&resolved, cwd, writable_roots)?;
-            }
+            validate_native_mutation("edit", &resolved, cwd, safety, writable_roots)?;
             edit::replace_exact(&resolved, &edits)
         }
         "grep" => {
@@ -544,6 +516,33 @@ fn optional_show_image_size(
         anyhow::bail!("show_image {field} must be between 1 and {max}, got {value}");
     }
     Ok(Some(value as usize))
+}
+
+fn validate_native_mutation(
+    tool: &str,
+    path: &Path,
+    cwd: &Path,
+    safety: SafetyLevel,
+    writable_roots: &[std::path::PathBuf],
+) -> Result<()> {
+    if matches!(safety, SafetyLevel::High) {
+        anyhow::bail!(
+            "{tool} target {} is not authorized at active safety high; ask the user to run /safety medium or /safety low if filesystem mutation is intended",
+            path.display()
+        );
+    }
+    let validation = if matches!(safety, SafetyLevel::Low) {
+        write_policy::validate_mutation_target(path, cwd)
+    } else {
+        write_policy::validate_mutation_path(path, cwd, writable_roots)
+    };
+    validation.map_err(|error| {
+        anyhow::anyhow!(
+            "{tool} target {} rejected by execution policy (active safety: {}): {error}",
+            path.display(),
+            safety.as_str()
+        )
+    })
 }
 
 fn validate_native_read_path(
@@ -1062,10 +1061,18 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let write_error = write_error.to_string();
         assert!(
-            write_error
-                .to_string()
-                .contains("not authorized at high safety")
+            write_error.contains("not authorized at active safety high"),
+            "{write_error}"
+        );
+        assert!(
+            write_error.contains(&path.display().to_string()),
+            "{write_error}"
+        );
+        assert!(
+            write_error.contains("run /safety medium or /safety low"),
+            "{write_error}"
         );
         assert!(!path.exists());
 
@@ -1085,10 +1092,18 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let edit_error = edit_error.to_string();
         assert!(
-            edit_error
-                .to_string()
-                .contains("not authorized at high safety")
+            edit_error.contains("not authorized at active safety high"),
+            "{edit_error}"
+        );
+        assert!(
+            edit_error.contains(&path.display().to_string()),
+            "{edit_error}"
+        );
+        assert!(
+            edit_error.contains("run /safety medium or /safety low"),
+            "{edit_error}"
         );
         assert_eq!(std::fs::read_to_string(path).unwrap(), "before");
     }

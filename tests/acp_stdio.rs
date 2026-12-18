@@ -1791,7 +1791,7 @@ fn acp_stdio_applies_restrictive_project_config_per_session_cwd() {
         {
             saw_policy_failure = message["params"]["update"]["content"]
                 .to_string()
-                .contains("not authorized at high safety");
+                .contains("not authorized at active safety high");
         }
     }
     assert!(saw_policy_failure);
