@@ -313,6 +313,7 @@ Shell shortcuts:
 - Zed External Agent setup: [`docs/zed.md`](docs/zed.md)
 - Provider secrets investigation: [`docs/provider-secrets.md`](docs/provider-secrets.md)
 - Skills: [`docs/skills.md`](docs/skills.md)
+- Background tasks: [`docs/background-tasks.md`](docs/background-tasks.md)
 - Roadmap: [`docs/roadmap.md`](docs/roadmap.md)
 - Benchmarks: [`docs/benchmarks.md`](docs/benchmarks.md)
 - Release process: [`docs/release.md`](docs/release.md)

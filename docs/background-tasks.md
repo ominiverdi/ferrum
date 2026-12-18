@@ -1,221 +1,46 @@
-# Background tasks design note
+# Background tasks
 
-This is a deferred exploratory design note, not an implementation plan. Ferrum's preferred monitoring model is the foreground polling mode of `wait`: monitoring may safely stop with Ferrum, and the user can resume the same session and request another check.
+Background work in Ferrum is a detached Ferrum process, not a core subsystem.
 
-A first-class background feature should be reconsidered only if a concrete use case requires work or monitoring to survive Ferrum exiting, run concurrently with the active session, or deliver durable asynchronous events.
+Ferrum has a small memory footprint (measured mean RSS about 29 MB in `benchmarks.md`), so starting another full process for a task is cheaper than building a scheduler, task registry, and event queue into the core. A background task is one more `ferrum` process running a named print session:
 
-## Problem
-
-Today Ferrum has two rough options:
-
-- run a foreground `bash` command with a timeout
-- run a foreground delayed `wait` check, capped at 30 minutes
-- ask the model to create detached `nohup` or system-level automation
-
-Both are useful, but neither is a good long-term model-owned task abstraction.
-
-Foreground commands and `wait` calls block the turn and eventually time out or complete. Detached shell scripts survive, but Ferrum does not own their state, logs, lifecycle, permissions, or event delivery. The model can inspect them later only by remembering ad-hoc paths and commands.
-
-## Goal
-
-A background task feature should let the model start bounded, inspectable, user-visible work that continues while Ferrum is idle.
-
-The user should be able to say:
-
-```text
-Keep an eye on this download and tell me when it is complete.
+```bash
+nohup ferrum --session <name> -p "<prompt>" \
+  --provider <provider> --model <model> --thinking <level> --safety <tier> \
+  > <state-dir>/agent.log 2>&1 </dev/null &
 ```
 
-The model should be able to start a task without the user learning a new slash command. When the task reports something important, Ferrum should surface that event clearly and add it to the session context so both the user and the model can see it.
+The named session already persists its own JSONL file, so the task is inspectable, resumable, and independent of the parent Ferrum process exiting. No hidden model calls happen in the parent session.
 
-## Non-goals for an initial version
+## Skill convention
 
-- Hidden autonomous mutation.
-- Surprise model calls while the user is away.
-- Unbounded shell loops with no audit trail.
-- A full job scheduler.
-- A replacement for systemd, cron, or CI.
+The conventions live in a skill, not in the core. The pattern already runs in `refardes_platform` (`.ferrum/skills/refardes-agents/SKILL.md` plus `scripts/ferrum_agents.py`):
 
-A first version should observe and report. It should not independently spend tokens or mutate files unless that behavior is explicitly authorized.
+- One state directory per task with `prompt.md`, `metadata.json`, `agent.log`, and `runner.log`.
+- `metadata.json` is the only status source: session name, provider, model, thinking, worktree, PIDs, timestamps, state, exit code, completion marker, result commit.
+- States are `starting`, `running`, `stopping`, `completed`, `failed`, and `stale`. A recorded active task with no live PID is `stale`.
+- Completion requires exit code 0 and the prompt's final marker, not just a zero exit.
+- A checked script owns launch, status, bounded log excerpts, and stop. The skill tells the coordinating session to use that script instead of improvising `nohup` commands.
+- The coordinating session reviews the commit and test results before any push, merge, or deployment. A worker never publishes.
 
-## Related prior art: OpenClaw
+The skill is instructions; the script is the machinery. Ferrum core is unchanged.
 
-OpenClaw has a more mature version of this problem space, built around its Gateway rather than the local interactive harness alone. The local clone inspected at `~/tmp/openclaw` shows several relevant mechanisms.
+## Requirements for a general Ferrum version
 
-Documented behavior:
+- Take task name, session name, worktree, provider, model, thinking, and safety as arguments. Do not hardcode them, and do not default safety to `low`.
+- Refuse a second active task for the same session name; two processes must not append to one JSONL session file.
+- Create the state directory with private permissions. Prompts and logs are private data.
+- Bound the status view and log excerpts the way other Ferrum output is bounded.
+- Keep polling bounded: poll on a user request or after a state change, not in a loop.
+- Default the state directory to a per-user location, or a project-local ignored path.
 
-- `docs/automation/cron-jobs.md` describes a Gateway scheduler. Cron jobs persist in shared SQLite state, wake agents at scheduled times, and create background task records for all cron executions.
-- `docs/automation/tasks.md` describes background tasks as an activity ledger, not a scheduler. It tracks ACP runs, subagent spawns, isolated cron executions, CLI operations, and media-generation jobs.
-- Task records move through `queued -> running -> terminal`, where terminal statuses include `succeeded`, `failed`, `timed_out`, `cancelled`, and `lost`.
-- OpenClaw distinguishes task notification policies: `done_only`, `state_changes`, and `silent`.
-- Completion is push-driven. The docs explicitly say status polling loops are usually the wrong shape; detached work can notify directly or wake the requester session/heartbeat.
-- Standing orders combine ongoing instructions with scheduled or continuous triggers. The docs include a continuous monitoring example with health checks, escalation rules, and bounded retry behavior.
+A monitor is the same mechanism: a detached session whose prompt runs the foreground `wait` tool with bounded intervals.
 
-Code-level findings:
+## Non-goals
 
-- `src/tasks/task-registry.types.ts` defines the task ledger shape: runtime, owner/requester session keys, child session, status, delivery status, notify policy, timestamps, progress summary, terminal summary, and terminal outcome.
-- `src/tasks/task-executor-policy.ts` formats pushed messages such as `Background task started: ...`, `Background task update: ...`, and blocked follow-up messages.
-- `src/agents/subagent-system-prompt.ts` instructs spawned subagents to avoid polling loops. Subagent results auto-announce back to the parent; if required completions have not arrived, the parent should call `sessions_yield` to end the turn and wait for completion events as user messages.
-- `src/agents/embedded-agent-runner/run/attempt.async-tasks.ts` waits for completion-required async tasks by polling the task registry internally until terminal state, timeout, or abort. This polling is runtime-owned, not model-authored shell polling.
+- A scheduler, cron replacement, or replacement for systemd or CI.
+- A durable task registry or event queue in the Ferrum core.
+- Notifications into an idle session, or model turns that start without the user.
+- Hidden token spend or autonomous mutation without explicit approval.
 
-Implications for Ferrum:
-
-- The idea is valid; OpenClaw has converged on a similar separation between scheduler, task ledger, delivery, and agent sessions.
-- Ferrum should avoid model-authored polling loops and prefer pushed task events that become session-visible.
-- A task ledger should be separate from scheduling. Monitors or cron-like triggers decide when work runs; task records describe what happened.
-- Event delivery should be explicit and auditable, with notification policies rather than unconditional session spam.
-- `sessions_yield` is a useful concept to remember if Ferrum later supports model-owned child/background sessions: the model can voluntarily end the current turn and wait for runtime-pushed completion events instead of polling.
-
-OpenClaw is larger and Gateway-oriented; Ferrum should not copy the architecture wholesale. The useful lesson is the shape: durable task registry, push-driven completion, visible event delivery, bounded autonomous work, and no hidden infinite polling loops.
-
-## Possible levels
-
-### Level 1: passive monitors
-
-A monitor runs a command periodically and emits events when something changes, fails, matches a stop condition, or completes.
-
-No model calls happen in the background.
-
-### Level 2: model-assisted background tasks
-
-A task may ask a model to summarize or classify an event, but does not execute follow-up tools without policy.
-
-### Level 3: autonomous bounded tasks
-
-A task has an explicit goal, allowed tools, budget, max runtime, max model calls, and permitted paths. It can act independently within those limits and emits an audit trail.
-
-### Level 4: task supervisor
-
-Multiple tasks with dependencies, notifications, resumption across Ferrum restarts, and richer task management.
-
-## Preferred UX direction
-
-This should be tool-first, not slash-command-first.
-
-Potential tools:
-
-- `background_task_start`
-- `background_task_status`
-- `background_task_stop`
-
-For passive monitors, the start payload might look like:
-
-```json
-{
-  "name": "diffusiongemma-download",
-  "goal": "Watch download until all 11 shards are present",
-  "command": "check command...",
-  "interval_seconds": 300,
-  "stop_when_contains": "complete_shards=11/11",
-  "max_runs": 200,
-  "timeout_seconds_per_run": 60
-}
-```
-
-The model chooses when to start, inspect, and stop a task. The user does not need to manually invoke task commands in normal use.
-
-Slash commands may still be useful for emergency control and visibility, for example:
-
-```text
-/tasks
-/tasks stop <name>
-/tasks show <name>
-```
-
-But they should not be the primary UX.
-
-## Event delivery
-
-The key idea is a task event inbox.
-
-A background worker should not write directly into the active session JSONL. Instead, it should write durable events into a queue owned by Ferrum, for example:
-
-```text
-~/.local/share/ferrum/task-events.jsonl
-```
-
-The interactive Ferrum process drains relevant events for the active session and appends a synthetic system-style message into the session.
-
-Example visible output while Ferrum is idle:
-
-```text
-------
-[background:diffusiongemma-download]
-complete_shards=11/11
-download process ended
-------
-ferrum>
-```
-
-On the next user turn, the model sees the event in context and can decide what to do next.
-
-Ferrum should not automatically call the model just because a background event arrived. That avoids surprise token spend and surprise actions.
-
-## State model
-
-A task record could be stored as JSON:
-
-```json
-{
-  "id": "download-diffusiongemma",
-  "kind": "monitor",
-  "goal": "Watch download until all 11 shards are present",
-  "session_path": "...",
-  "created_by": "model",
-  "status": "running",
-  "command": "...",
-  "cwd": "...",
-  "schedule": {
-    "every_seconds": 300
-  },
-  "limits": {
-    "max_runs": 200,
-    "max_runtime_seconds": 86400,
-    "max_output_bytes_per_event": 8000,
-    "timeout_seconds_per_run": 60
-  },
-  "permissions": {
-    "tools": ["bash", "read", "find"],
-    "write": false,
-    "network": false
-  },
-  "stop_when": {
-    "contains": "complete_shards=11/11"
-  }
-}
-```
-
-Task files could live under:
-
-```text
-~/.local/share/ferrum/tasks/<id>.json
-~/.local/share/ferrum/tasks/<id>.log
-```
-
-## Safety requirements
-
-A proper implementation should include:
-
-- clear user-visible task start messages
-- durable task registry
-- durable event queue
-- explicit stop controls
-- bounded output per event
-- max runtime and max run limits
-- permission model for tools and file mutation
-- audit log of commands, outputs, model decisions, and state transitions
-- recovery behavior after Ferrum restarts
-- no direct session writes from worker processes
-
-## Open questions
-
-- Should passive monitors be implemented first under a narrower name, or should the first user-facing API already say `background_task`?
-- Should event delivery refresh an idle prompt immediately, or only drain before/after turns at first?
-- How should the user approve autonomous mutation for Level 3 tasks?
-- Should background model calls be disabled by default, enabled per task, or never part of this feature?
-- How should task permissions interact with project `AGENTS.md` and Ferrum tool allow/deny config?
-- How should task events be compacted or summarized over long sessions?
-
-## Recommended path
-
-Do not implement background tasks without a concrete persistence or concurrency requirement. Use foreground `wait` monitoring for observational polling. If the requirement emerges later, start with Level 1 passive monitors and do not start with autonomous mutation.
+OpenClaw's Gateway, task ledger, and push-driven notifications remain useful prior art if Ferrum ever needs events to reach an idle session. That need has to appear before any of it belongs in the core.
