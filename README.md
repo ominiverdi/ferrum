@@ -306,7 +306,6 @@ Shell shortcuts:
 - Safety notes: [`docs/security.md`](docs/security.md) for threat model, execution tiers and shell policy, writable roots, MCP caveats, host-filesystem risk, and higher-risk workflow guidance
 - Sessions: [`docs/sessions.md`](docs/sessions.md)
 - Usage accounting: [`docs/usage.md`](docs/usage.md)
-- Context accounting and compaction boundaries: [`docs/context-accounting.md`](docs/context-accounting.md)
 - Images: [`docs/images.md`](docs/images.md)
 - MCP: [`docs/mcp.md`](docs/mcp.md) for stdio server configuration, tool-name namespacing, frame limits, and safety notes
 - ACP v1 support and interoperability: [`docs/acp.md`](docs/acp.md)

@@ -93,5 +93,3 @@ This is intentionally separate from `/usage` totals:
 - `/session info` tracks the current active context size for compaction pressure
 
 These numbers do not need to match exactly.
-
-See [`context-accounting.md`](context-accounting.md) for how compaction boundaries affect current-context token accounting.
