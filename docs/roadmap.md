@@ -38,8 +38,7 @@ Ferrum is an early Linux-native Rust coding agent. This roadmap tracks shipped w
   - `find`: glob patterns, limits, hidden config directories, ignore files, relative paths, noisy-directory skips.
   - `grep`: glob filters, ignore-case, literal search, context lines, limits, hidden files, noisy-directory skips.
   - `ls`: dotfiles, case-insensitive sorting, directory suffixes, entry limits, limit notices.
-  - `bash`: bounded in-memory previews with private incremental spooling, explicit incomplete-output diagnostics, and process-group plus delegated cgroup-v2 cleanup with a reported fallback.
-  - `wait`: foreground delayed bash checks with intervals up to 30 minutes, bounded repeated output-condition monitoring up to 7 days, interactive progress, and Esc/Ctrl-C abort.
+  - `bash`: bounded in-memory previews with private incremental spooling and explicit incomplete-output diagnostics.
 - Tool exposure policy with `--tools`, `[tools] allow`/`deny`, no-tools mode, and session-visible resolved tool lists that update under the current policy.
 - Model aliases with per-model context budgets, provider model mapping, context-pressure warnings, and 95% automatic compaction.
 - Harness loop hardening:
@@ -47,6 +46,45 @@ Ferrum is an early Linux-native Rust coding agent. This roadmap tracks shipped w
   - `max_tool_rounds = 0` adaptive default with positive values available as explicit caps.
   - parallel execution for safe read-only built-in tool batches.
   - deterministic fake-provider scripts for local harness tests.
+- Streaming turns with Esc/Ctrl-C abort, configurable interactive diff colors, and usage accounting with `/usage`.
+- Named print-mode sessions, authless OpenAI-compatible providers, and the Ferrum man page.
+
+### v0.5: Wait, colors, and interactive polish
+- Foreground `wait` tool for delayed bash checks and bounded repeated monitoring up to 7 days.
+- Process-group isolation for `bash` commands and clean reported outcomes for aborted tool calls.
+- Semantic UI color palette, xterm color names, `/palette`/`/palettes` switching, and reworked interactive output separators.
+- Slash-command completion, argument hints, and improved interactive command UX.
+- Linux package release script and tarball man page installation.
+
+### v0.6: Safety levels and hardening
+- `/safety low|medium|high` execution tiers with a documented shell policy contract.
+- Session history tools `history_search` and `history_read` for archived and active messages.
+- External security review follow-up: bounded provider responses and streams, MCP server handling, skill discovery, session path resolution, image temp files, and usage/session JSONL compatibility.
+- Rewritten security documentation with an explicit threat model.
+
+### v0.7.0: Hardening release (issues #20-#25)
+- Structural shell execution and writable-root policy replacing the command denylist.
+- Tier-independent resource and terminal boundaries for tools, images, context, and output.
+- Transactional persistence for sessions, usage, auth, and configuration.
+- Hardened provider HTTP, streaming, retries, and response budgets.
+- Reworked MCP transport with bounded, cancellation-safe framing.
+- Complete tool cancellation with cgroup-v2 descendant containment and process-group fallback.
+
+### v0.7.x: ACP, project policy, and interactive features
+- ACP v1 stdio baseline: durable session lifecycle, client-supplied stdio MCP servers, session commands, and opt-in client permission prompts.
+- Restrictive `.ferrum/config.toml` project policy layer.
+- Searchable pickers for sessions, providers, models, thinking, safety, diff, palettes, and colors.
+- Persistent session goal note, `/new` alias, and session previews.
+- Prompt shortcuts (Alt+I/S/P/M/C/T/D/G) and clipboard image attachment.
+- Loop guard protections with bounded recovery synthesis.
+- Opt-in model performance reporting (`--perf`, `/perf`) with reworked turn summaries.
+- `max` thinking level, inline provider `api_key` config, and provider timeout overrides.
+- Native AArch64 packages and `/session reset` (`/clear`).
+- `show_image` tool for interactive terminal previews.
+- Zed External Agent guide.
+
+### Unreleased
+- `/hosts` command for provider host listing, sorting, and per-session routing pins.
 
 ## Next
 
@@ -70,6 +108,9 @@ Ferrum is an early Linux-native Rust coding agent. This roadmap tracks shipped w
 - Improve `read` rendering for large files with clearer line ranges and truncation notices.
 - Improve `edit` failure diagnostics for duplicate or non-unique replacements.
 - Add more timeout-focused `bash` coverage.
+
+### MCP
+- Consider remote MCP transports beyond stdio (issue #17).
 
 ### Provider improvements
 - Add Anthropic-compatible `/messages` adapter for providers/models that are not Chat Completions-compatible.

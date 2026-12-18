@@ -2,7 +2,7 @@
 
 Ferrum includes a local benchmark harness under `bench/`.
 
-The harness is intended for reproducible local comparisons and regression testing. It is not a formal leaderboard.
+The harness is intended for reproducible local comparisons and regression testing. It is not a formal leaderboard. The snapshot below is one dated sample, not current results; re-run the harness for current numbers.
 
 ## Reproduce
 
@@ -23,6 +23,8 @@ OpenCode:
 ```bash
 OPENCODE_MODEL=openai/gpt-5.5 bench/run.sh opencode 014-large-context-navigation
 ```
+
+`ferrum-codex-bash` runs Ferrum with the bash tool surface only.
 
 Summarize:
 
@@ -56,7 +58,7 @@ OpenCode has its own native tool surface and prompt scaffolding, so comparisons 
 
 ## Snapshot: 2026-05-31
 
-Environment: local Linux workstation. One run per task. Same GPT-5.5 family access. Run root: `/tmp/ferrum-bench-runs`.
+This snapshot predates later releases and covers 5 of the 21 tasks currently under `bench/tasks/`. Environment: local Linux workstation. One run per task. Same GPT-5.5 family access. Run root: `/tmp/ferrum-bench-runs`.
 
 Tasks:
 
@@ -66,7 +68,7 @@ Tasks:
 - `016-independent-file-synthesis`
 - `020-flaky-test-discipline`
 
-All agents passed all five tasks in this snapshot.
+All agents passed all five tasks in this snapshot. The `score` column is the exit status of the task's `score.sh` (0 = pass).
 
 | agent | task | score | max RSS KB | elapsed |
 |---|---:|---:|---:|---:|
