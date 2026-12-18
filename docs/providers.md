@@ -62,6 +62,8 @@ Ferrum applies a 60-second initial-response deadline, bounded idle and total dea
 
 Codex retries rejected requests for HTTP 408, 429, and 5xx responses and retries connection failures up to three times. `Retry-After` is honored up to 60 seconds. Each retry prints its reason, delay, and retry count; exhaustion prints an explicit final summary with retries and total attempts. Initial-response timeouts and failures after response streaming begins are not retried because the provider may already be processing the request or may have emitted partial visible output.
 
+Transient Codex terminal stream events are retried before answer text has been exposed; reasoning-only output does not block a retry. Buffered print requests discard all partial attempt output and retry safely. Context-overflow recovery is triggered only by typed provider status or event signals.
+
 Provider bodies, SSE lines/events, aggregate response bytes, output text, reasoning, tool calls, and tool arguments are bounded. Ferrum incrementally decodes UTF-8, accepts standard SSE field syntax, stops reading at the protocol terminal event (`response.completed` for Codex or `[DONE]` for OpenAI-compatible chat streams), and rejects malformed or prematurely closed streams instead of turning them into empty replies.
 
 You can override the base URL with:
@@ -250,3 +252,5 @@ Verified:
 - OpenAI-compatible Chat Completions providers that implement OpenAI-style tools
 
 Providers that do not implement compatible tool calls may still answer text-only requests.
+
+Provider adapters fail a turn when a provider returns malformed JSON for tool-call arguments instead of silently converting the input to `null`.
