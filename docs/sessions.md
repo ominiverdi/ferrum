@@ -99,6 +99,7 @@ ferrum --title "Quick check" -p "summarize this repo"
 /title [text]
 /goal [text|clear]
 /new [title...]
+/hosts [price|cache|latency|throughput|uptime|ctx|out]
 /perf [on|off]
 /compact
 ```
@@ -116,6 +117,8 @@ Header-only and metadata-only sessions are retained so a failed start or state t
 `/title` shows the current session title. `/title <text>` sets an explicit title used by `/session`. `--title <text>` sets the title when starting, resuming, or running a print-mode session. If no title is set, Ferrum falls back to a title inferred from the first user message.
 
 `/goal` shows a single session-scoped note. `/goal <text>` replaces the note, and `/goal clear` removes it. Goal notes are limited to 4096 bytes and remain available after compaction and session resume. They are operator metadata only: Ferrum does not inject them into model context, expose goal tools, or start additional turns.
+
+`/hosts` lists upstream hosts for the current model on providers that expose a host listing, sorted by the requested key, and opens a picker. Selecting a host pins it for the session through the provider routing `only` field; selecting the pinned host unpins it. The pin is stored in session metadata and restored on resume. Switching providers clears it. See [`providers.md`](providers.md#host-listing-and-session-routing-pins).
 
 `/perf` shows model-request performance for the last completed turn in the current process. `/perf on|off` saves the compact-summary preference both in the current session's JSONL metadata and as `perf_enabled` in the user config, so fresh sessions after a restart remember your choice. Saving preserves config comments, unrelated settings, and file permissions. Resuming or switching sessions restores the destination session's saved preference; older sessions without this metadata use the user-config default (off if unset). `/new` and `/session new` inherit and save the current setting. `--perf` explicitly enables summaries and saves that setting only in the opened session; it does not change the user-config default. Omitting the flag does not override a saved preference. Timing samples are not persisted, and switching or resuming sessions clears the last-turn measurement. Print-mode summaries stay on stderr; ACP does not emit terminal performance summaries.
 

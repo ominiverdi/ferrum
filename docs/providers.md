@@ -218,6 +218,28 @@ The picker combines this live result with configured aliases scoped to the selec
 
 Ferrum does not silently guess static model lists.
 
+## Host listing and session routing pins
+
+`/hosts [price|cache|latency|throughput|uptime|ctx|out]` lists the upstream hosts serving the current model on providers that expose a host listing (OpenRouter), sorted by the given key, and opens a picker. Empty values sort last. When the requested key has no data, host order falls back to price and Ferrum prints a notice. When stdin is not a terminal, `/hosts` prints the sorted compact list instead of a picker.
+
+Selecting a host pins it for the current session by setting the provider routing `only` field to that slug. Selecting the pinned host clears the pin. Hosts that do not support tool calling are marked `no-tools` and are not pinned. After a selection Ferrum prints the host detail block. Providers that do not support host listing show the single-host details instead.
+
+The pin is stored in session metadata and restored when the session resumes. Switching providers clears it.
+
+Persistent routing preferences belong in the provider table:
+
+```toml
+[providers.openrouter]
+type = "openai-compatible"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+
+[providers.openrouter.routing]
+only = ["anthropic"]
+```
+
+`routing` requires `type = "openai-compatible"` and must be a table. A session pin overrides only the `only` field; other routing keys stay unchanged.
+
 ## Tool support
 
 Tool calling is implemented through Ferrum's normalized tool loop. Providers only translate tool definitions and tool calls.

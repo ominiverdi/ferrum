@@ -83,6 +83,7 @@ Slash commands:
 - `/model [name]`
 - `/login <openai|openai-codex>`
 - `/usage [day|week|month]`
+- `/hosts [price|cache|latency|throughput|uptime|ctx|out]`
 - `/perf [on|off]`
 - `/provider [name]`
 - `/mcp [on|off|status|list]`
