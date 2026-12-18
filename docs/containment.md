@@ -1,6 +1,6 @@
 # Containment for model-controlled processes
 
-> Status: design note. Ferrum does not implement the containment profiles described here, and this document is not a roadmap commitment. The current security contract remains documented in [security.md](security.md) and [tool-authority.md](tool-authority.md).
+> Status: design note. Ferrum does not implement the containment profiles described here, and this document is not a roadmap commitment. The current security contract remains documented in [security.md](security.md).
 
 Ferrum currently reduces tool authority with deterministic policy. It parses shell commands, limits exposed tools, bounds output and execution time, checks recognized mutation paths, and cleans up process trees. Those controls prevent many accidents, but they do not isolate an allowed program from the host.
 

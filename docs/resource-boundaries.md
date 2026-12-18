@@ -93,5 +93,5 @@ changes; it is not a directory sandbox.
 ## Provenance
 
 The contract was established by the v0.7.0 hardening work in issues #20, #24, and #25.
-Writable-root authority is described in [tool-authority.md](tool-authority.md). Command
+Writable-root authority is described in [security.md](security.md). Command
 cancellation and descendant containment are described in [tools.md](tools.md#bash).

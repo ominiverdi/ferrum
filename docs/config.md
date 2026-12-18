@@ -495,7 +495,7 @@ Tiers:
 - `medium`: default trusted-checkout development policy. Allows direct commands, builds/tests, networking, and static mutation inside writable roots; rejects dynamic/indirect authority and shell/interpreter payloads.
 - `high`: inspection-only policy. Allows a conservative read-oriented command set and rejects native/shell mutation, networking, interpreters, builds, and unknown executables.
 
-Ferrum parses complete Bash syntax before execution and treats here-document bodies as data. Malformed syntax and resource-limit violations fail closed at every tier. Low deliberately permits opaque authority and is not a hostile-input boundary; see [tool-authority.md](tool-authority.md).
+Ferrum parses complete Bash syntax before execution and treats here-document bodies as data. Malformed syntax and resource-limit violations fail closed at every tier. Low deliberately permits opaque authority and is not a hostile-input boundary; see [security.md](security.md).
 
 ### thinking
 

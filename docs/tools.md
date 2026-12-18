@@ -211,7 +211,7 @@ Run a focused bash command in cwd with timeout. Before execution, Ferrum parses 
 
 `low` grants broad current-user shell authority, including scripts, shell launchers, substitutions, control flow, dynamic/indirect commands, detachers, and out-of-root mutation. `medium` supports direct trusted-checkout development, recursively inspects supported wrappers, rejects dynamic/indirect authority and direct shell/interpreter payloads, and limits recognized mutations to `[tools].writable_roots`. `high` allows only a conservative inspection command set. Every tier retains explicit catastrophic, privilege-escalation, protected-credential, resource, and process-cleanup checks.
 
-Allowed executables still run with the user's host authority. In particular, build tools and tests can execute checkout code at `low` and `medium`. This is not a sandbox; see [tool-authority.md](tool-authority.md).
+Allowed executables still run with the user's host authority. In particular, build tools and tests can execute checkout code at `low` and `medium`. This is not a sandbox; see [security.md](security.md).
 
 ```json
 {
