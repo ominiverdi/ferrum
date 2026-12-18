@@ -255,6 +255,8 @@ pub enum ProviderConfig {
         stream_usage: bool,
         #[serde(default)]
         timeout_seconds: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        routing: Option<serde_json::Value>,
     },
     OpenAiCodex {
         base_url: String,
@@ -275,6 +277,8 @@ pub struct ProviderDefinition {
     pub timeout_seconds: Option<u64>,
     #[serde(default)]
     pub allow_insecure_http: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -823,6 +827,52 @@ impl Config {
         Ok(())
     }
 
+    /// Returns the endpoint slug pinned for the current session, if any.
+    pub fn session_hosts_pin(&self) -> Option<&str> {
+        let ProviderConfig::OpenAiCompat {
+            routing: Some(routing),
+            ..
+        } = &self.provider
+        else {
+            return None;
+        };
+        let only = routing.get("only")?.as_array()?;
+        if only.len() != 1 {
+            return None;
+        }
+        only[0].as_str()
+    }
+
+    /// Pins an endpoint slug for the current session by overriding the
+    /// provider `only` routing field; `None` clears the pin.
+    pub fn set_session_hosts_pin(&mut self, pin: Option<&str>) -> Result<()> {
+        let ProviderConfig::OpenAiCompat { routing, .. } = &mut self.provider else {
+            anyhow::bail!(
+                "provider {} does not support host routing preferences",
+                self.provider_name
+            );
+        };
+        let mut value = routing
+            .take()
+            .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+        let empty = {
+            let map = value
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("provider routing preferences must be a table"))?;
+            match pin {
+                Some(pin) => {
+                    map.insert("only".to_string(), serde_json::json!([pin]));
+                }
+                None => {
+                    map.remove("only");
+                }
+            }
+            map.is_empty()
+        };
+        *routing = if empty { None } else { Some(value) };
+        Ok(())
+    }
+
     pub fn supports_image_input(&self) -> bool {
         self.models
             .get(&self.model)
@@ -1175,6 +1225,7 @@ fn default_openai_codex_definition() -> ProviderDefinition {
         stream_usage: None,
         timeout_seconds: None,
         allow_insecure_http: false,
+        routing: None,
     }
 }
 
@@ -1293,6 +1344,14 @@ fn provider_from_definition(
     if definition.timeout_seconds.is_some() && definition.kind != "openai-compatible" {
         anyhow::bail!("providers.{name}.timeout_seconds requires type = \"openai-compatible\"");
     }
+    if let Some(routing) = &definition.routing {
+        if definition.kind != "openai-compatible" {
+            anyhow::bail!("providers.{name}.routing requires type = \"openai-compatible\"");
+        }
+        if !routing.is_object() {
+            anyhow::bail!("providers.{name}.routing must be a table");
+        }
+    }
     match definition.kind.as_str() {
         "fake" => Ok(ProviderConfig::Fake),
         "openai-compatible" => {
@@ -1313,6 +1372,7 @@ fn provider_from_definition(
                 streaming: definition.streaming.unwrap_or(true),
                 stream_usage: definition.stream_usage.unwrap_or(true),
                 timeout_seconds: definition.timeout_seconds,
+                routing: definition.routing.clone(),
             })
         }
         "openai-codex" => {
@@ -1343,6 +1403,7 @@ fn legacy_provider_from_name(name: &str, config_dir: &std::path::Path) -> Result
                 streaming: true,
                 stream_usage: true,
                 timeout_seconds: None,
+                routing: None,
             })
         }
         "openai-codex" => {
@@ -2092,6 +2153,7 @@ api_key = "test-inline-key"
             stream_usage: None,
             timeout_seconds: None,
             allow_insecure_http: false,
+            routing: None,
         };
         let error = provider_from_definition(
             "remote",
@@ -2126,6 +2188,7 @@ api_key = "test-inline-key"
             stream_usage: None,
             timeout_seconds: None,
             allow_insecure_http: false,
+            routing: None,
         };
         assert!(
             provider_from_definition(
@@ -2495,5 +2558,107 @@ max_context_tokens = 400
         assert_eq!(config.model, "gpt-5.5-small-context");
         assert_eq!(config.provider_model, "gpt-5.5");
         assert_eq!(config.max_context_tokens, 400);
+    }
+
+    #[test]
+    fn provider_routing_loads_verbatim_and_session_pin_overrides_only() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            r#"
+provider = "openrouter"
+model = "qwen/qwen4-35b-a3b"
+
+[providers.openrouter]
+type = "openai-compatible"
+base_url = "https://openrouter.ai/api/v1"
+routing = { sort = "price", allow_fallbacks = true }
+"#,
+        )
+        .unwrap();
+        let mut config = Config::load_from_dir(dir.path().to_path_buf()).unwrap();
+        let ProviderConfig::OpenAiCompat {
+            routing: Some(routing),
+            ..
+        } = &config.provider
+        else {
+            panic!("missing provider routing");
+        };
+        assert_eq!(routing["sort"], "price");
+        assert_eq!(routing["allow_fallbacks"], true);
+        assert!(config.session_hosts_pin().is_none());
+
+        config
+            .set_session_hosts_pin(Some("darkbloom/int4"))
+            .unwrap();
+        assert_eq!(config.session_hosts_pin(), Some("darkbloom/int4"));
+        let ProviderConfig::OpenAiCompat {
+            routing: Some(routing),
+            ..
+        } = &config.provider
+        else {
+            panic!("missing provider routing");
+        };
+        assert_eq!(routing["only"], serde_json::json!(["darkbloom/int4"]));
+        assert_eq!(routing["sort"], "price");
+        assert_eq!(routing["allow_fallbacks"], true);
+
+        config.set_session_hosts_pin(None).unwrap();
+        assert!(config.session_hosts_pin().is_none());
+        let ProviderConfig::OpenAiCompat {
+            routing: Some(routing),
+            ..
+        } = &config.provider
+        else {
+            panic!("missing provider routing");
+        };
+        assert!(routing.get("only").is_none());
+        assert_eq!(routing["sort"], "price");
+    }
+
+    #[test]
+    fn provider_routing_rejects_non_table_and_non_compatible_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            r#"
+provider = "inline"
+model = "test-model"
+
+[providers.inline]
+type = "openai-compatible"
+base_url = "https://example.test/v1"
+routing = "price"
+"#,
+        )
+        .unwrap();
+        let error = Config::load_from_dir(dir.path().to_path_buf()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("providers.inline.routing must be a table"),
+            "{error}"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            r#"
+provider = "codex"
+model = "gpt-5.5"
+
+[providers.codex]
+type = "openai-codex"
+routing = { sort = "price" }
+"#,
+        )
+        .unwrap();
+        let error = Config::load_from_dir(dir.path().to_path_buf()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("routing requires type = \"openai-compatible\""),
+            "{error}"
+        );
     }
 }

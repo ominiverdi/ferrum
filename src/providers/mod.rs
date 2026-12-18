@@ -1,4 +1,5 @@
 mod fake;
+pub mod hosts;
 mod openai;
 mod transport;
 
@@ -520,13 +521,17 @@ pub fn from_config(config: &ProviderConfig) -> Result<Box<dyn Provider>> {
             streaming,
             stream_usage,
             timeout_seconds,
-        } => Ok(Box::new(openai::OpenAiCompatProvider::new(
-            api_key.clone(),
-            base_url.clone(),
-            *streaming,
-            *stream_usage,
-            *timeout_seconds,
-        )?)),
+            routing,
+        } => Ok(Box::new(
+            openai::OpenAiCompatProvider::new(
+                api_key.clone(),
+                base_url.clone(),
+                *streaming,
+                *stream_usage,
+                *timeout_seconds,
+            )?
+            .with_routing(routing.clone()),
+        )),
         ProviderConfig::OpenAiCodex {
             base_url,
             auth_path,
@@ -577,6 +582,7 @@ mod tests {
             streaming: true,
             stream_usage: true,
             timeout_seconds: None,
+            routing: None,
         };
 
         let ModelList::Live { models, .. } = list_models(&config).await.unwrap();

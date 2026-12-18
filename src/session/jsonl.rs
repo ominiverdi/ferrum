@@ -65,6 +65,8 @@ pub enum SessionEntry {
         cwd: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<SessionMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosts_pin: Option<String>,
     },
     Message {
         id: String,
@@ -101,6 +103,8 @@ pub enum SessionEntry {
         goal: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<SessionMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosts_pin: Option<String>,
     },
 }
 
@@ -347,6 +351,7 @@ impl JsonlSession {
             tools,
             cwd: cwd.map(canonical_display_path),
             mode,
+            hosts_pin: None,
         };
         if let Err(error) = session.append(&header) {
             drop(session.file);
@@ -427,6 +432,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -446,6 +452,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -465,6 +472,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -484,6 +492,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -503,6 +512,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -522,6 +532,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -541,6 +552,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -563,6 +575,7 @@ impl JsonlSession {
             perf_enabled: None,
             goal: Some(goal.to_string()),
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -582,6 +595,7 @@ impl JsonlSession {
             perf_enabled: Some(enabled),
             goal: None,
             mode: None,
+            hosts_pin: None,
         })
     }
 
@@ -601,6 +615,27 @@ impl JsonlSession {
             perf_enabled: None,
             goal: None,
             mode: Some(mode),
+            hosts_pin: None,
+        })
+    }
+
+    pub fn append_hosts_pin(&mut self, pin: Option<&str>) -> Result<()> {
+        self.append(&SessionEntry::Metadata {
+            id: Uuid::new_v4().to_string(),
+            parent_id: None,
+            timestamp_ms: now_ms(),
+            title: None,
+            provider: None,
+            model: None,
+            thinking: None,
+            color_mode: None,
+            diff_mode: None,
+            safety: None,
+            tools: None,
+            perf_enabled: None,
+            goal: None,
+            mode: None,
+            hosts_pin: Some(pin.unwrap_or("").to_string()),
         })
     }
 
@@ -818,6 +853,7 @@ pub struct SessionInfo {
     pub color_mode: Option<String>,
     pub diff_mode: Option<String>,
     pub safety: Option<String>,
+    pub hosts_pin: Option<String>,
     pub tools: Option<Vec<String>>,
     pub perf_enabled: Option<bool>,
     pub goal: Option<String>,
@@ -1311,6 +1347,7 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
     let mut explicit_color_mode = None;
     let mut explicit_diff_mode = None;
     let mut explicit_safety = None;
+    let mut explicit_hosts_pin = None;
     let mut explicit_tools = None;
     let mut explicit_perf_enabled = None;
     let mut explicit_goal = None;
@@ -1336,6 +1373,7 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 tools: header_tools,
                 cwd: header_cwd,
                 mode: header_mode,
+                hosts_pin: header_hosts_pin,
                 ..
             } => {
                 id = Some(header_id);
@@ -1347,6 +1385,7 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 explicit_color_mode = header_color_mode;
                 explicit_diff_mode = header_diff_mode;
                 explicit_safety = header_safety;
+                explicit_hosts_pin = header_hosts_pin;
                 explicit_tools = header_tools;
                 explicit_mode = header_mode;
                 cwd = header_cwd;
@@ -1373,6 +1412,7 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 perf_enabled,
                 goal,
                 mode,
+                hosts_pin,
                 ..
             } => {
                 if let Some(title) = title
@@ -1409,6 +1449,10 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                     && !safety.trim().is_empty()
                 {
                     explicit_safety = Some(safety);
+                }
+                if let Some(pin) = hosts_pin {
+                    let pin = pin.trim();
+                    explicit_hosts_pin = (!pin.is_empty()).then(|| pin.to_string());
                 }
                 if let Some(tools) = tools {
                     explicit_tools = Some(tools);
@@ -1459,6 +1503,7 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
         color_mode: explicit_color_mode,
         diff_mode: explicit_diff_mode,
         safety: explicit_safety,
+        hosts_pin: explicit_hosts_pin,
         tools: explicit_tools,
         perf_enabled: explicit_perf_enabled,
         goal: explicit_goal,
@@ -1836,6 +1881,7 @@ mod tests {
             tools: None,
             cwd: cwd.map(|path| path.display().to_string()),
             mode: None,
+            hosts_pin: None,
         };
         let text = serde_json::to_string(&header).unwrap();
         std::fs::write(path, format!("{text}\n")).unwrap();
@@ -2174,6 +2220,7 @@ mod tests {
             tools: None,
             cwd: None,
             mode: None,
+            hosts_pin: None,
         })
         .unwrap();
         let message = r#"{"type":"message","id":"m1","parent_id":null,"timestamp_ms":2,"message":{"role":"assistant","content":[{"type":"text","text":"old usage"}],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}"#;
@@ -2545,6 +2592,36 @@ mod tests {
         session.append_safety("high").unwrap();
         let info = session_info(session.path()).unwrap().unwrap();
         assert_eq!(info.safety.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn hosts_pin_metadata_round_trips_and_clears() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = JsonlSession::create(
+            temp.path().to_path_buf(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            session_info(session.path())
+                .unwrap()
+                .unwrap()
+                .hosts_pin
+                .is_none()
+        );
+
+        session.append_hosts_pin(Some("venice/fp8")).unwrap();
+        let info = session_info(session.path()).unwrap().unwrap();
+        assert_eq!(info.hosts_pin.as_deref(), Some("venice/fp8"));
+
+        session.append_hosts_pin(None).unwrap();
+        let info = session_info(session.path()).unwrap().unwrap();
+        assert!(info.hosts_pin.is_none());
     }
 
     #[test]

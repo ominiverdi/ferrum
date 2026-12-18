@@ -11,7 +11,9 @@ pub mod tools;
 
 use crate::{
     atomic_file, auth, cancel,
-    config::{ColorMode, Config, DiffMode, SafetyLevel, ThinkingLevel, ToolSelection},
+    config::{
+        ColorMode, Config, DiffMode, ProviderConfig, SafetyLevel, ThinkingLevel, ToolSelection,
+    },
     context, login_setup, mcp,
     picker::{self, PickerItem},
     providers, session, skills, terminal_text, tools as builtin_tools, ui_colors, usage,
@@ -279,6 +281,10 @@ impl Completer for FerrumLineHelper {
             let start = pos - prefix.len();
             return Ok((start, complete_from_words(prefix, usage_words())));
         }
+        if let Some(prefix) = command_before.strip_prefix("/hosts ") {
+            let start = pos - prefix.len();
+            return Ok((start, complete_from_words(prefix, hosts_words())));
+        }
         if let Some(prefix) = command_before.strip_prefix("/perf ") {
             let start = pos - prefix.len();
             return Ok((start, complete_from_words(prefix, perf_words())));
@@ -308,6 +314,7 @@ impl FerrumLineHelper {
         command_hints.insert("/model", " [name]");
         command_hints.insert("/login", " openai");
         command_hints.insert("/provider", " [name]");
+        command_hints.insert("/hosts", " price|cache|latency|throughput|uptime|ctx|out");
         command_hints.insert("/thinking", " off|minimal|low|medium|high|xhigh|max");
         command_hints.insert("/safety", " low|medium|high");
         command_hints.insert("/diff", " unified|compact|full|words|side_by_side");
@@ -363,6 +370,7 @@ fn slash_command_words() -> &'static [&'static str] {
         "/model",
         "/login",
         "/provider",
+        "/hosts",
         "/thinking",
         "/safety",
         "/mcp",
@@ -484,6 +492,18 @@ fn mcp_words() -> &'static [&'static str] {
 
 fn usage_words() -> &'static [&'static str] {
     &["day", "week", "month"]
+}
+
+fn hosts_words() -> &'static [&'static str] {
+    &[
+        "price",
+        "cache",
+        "latency",
+        "throughput",
+        "uptime",
+        "ctx",
+        "out",
+    ]
 }
 
 fn perf_words() -> &'static [&'static str] {
@@ -1177,6 +1197,12 @@ pub async fn run_interactive(
                     }
                     continue;
                 }
+                if !slash_escaped && (input == "/hosts" || input.starts_with("/hosts ")) {
+                    if let Err(error) = run_hosts_command(input, config, &mut state).await {
+                        render_error(&error);
+                    }
+                    continue;
+                }
                 if !slash_escaped && (input == "/login" || input.starts_with("/login ")) {
                     match parse_login_provider(input) {
                         Ok(_) => {
@@ -1539,6 +1565,11 @@ pub(crate) fn restore_session_preferences(
     if restore_safety && let Some(safety) = info.safety.as_deref() {
         config.safety = SafetyLevel::parse(safety)?;
     }
+    if let Some(pin) = info.hosts_pin.as_deref()
+        && matches!(config.provider, ProviderConfig::OpenAiCompat { .. })
+    {
+        config.set_session_hosts_pin(Some(pin))?;
+    }
     if let Some(color_mode) = info.color_mode.as_deref() {
         config.color_mode = ColorMode::parse(color_mode)?;
     }
@@ -1558,7 +1589,7 @@ fn runtime_context(config: &Config, cwd: &Path) -> Result<String> {
 }
 
 fn default_system_prompt_template() -> &'static str {
-    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
+    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /hosts [price|cache|latency|throughput|uptime|ctx|out]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
 }
 
 fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) -> String {
@@ -4676,12 +4707,17 @@ impl AgentSession {
         config: &mut Config,
         candidate: Config,
     ) -> Result<()> {
+        let pin_cleared =
+            candidate.provider_name != config.provider_name && config.session_hosts_pin().is_some();
         let message = messages::Message::text(
             messages::Role::System,
             runtime_context(&candidate, &self.cwd)?,
         );
         self.session
             .append_provider_model_transition(&candidate.provider_name, &candidate.model)?;
+        if pin_cleared {
+            self.session.append_hosts_pin(None)?;
+        }
         self.replace_runtime_context_message(message);
         self.pending_cache_reset = Some(providers::CacheResetReason::RuntimeContextChanged);
         *config = candidate;
@@ -6089,6 +6125,27 @@ mod context_pressure_tests {
     }
 
     #[test]
+    fn hosts_command_is_registered_with_sort_hint_and_completion() {
+        let commands = slash_command_words();
+        assert!(commands.contains(&"/hosts"));
+        let temp = tempfile::tempdir().unwrap();
+        let helper = FerrumLineHelper::new(&[], &test_config(temp.path().to_path_buf()));
+        let history = DefaultHistory::default();
+        let ctx = rustyline::Context::new(&history);
+
+        assert_eq!(
+            helper.hint("/hosts", 6, &ctx).as_deref(),
+            Some(" price|cache|latency|throughput|uptime|ctx|out")
+        );
+        assert_completion(&helper, &ctx, "/hosts ca", "cache");
+        assert_completion(&helper, &ctx, "/hosts ct", "ctx");
+        assert_completion(&helper, &ctx, "/hosts thr", "throughput");
+        assert_completion(&helper, &ctx, "/hosts u", "uptime");
+        let (_, candidates) = helper.complete("/", 1, &ctx).unwrap();
+        assert!(candidates.iter().all(|c| c.replacement != "/providers"));
+    }
+
+    #[test]
     fn paste_image_precedes_palette_for_pa_slash_completion() {
         let temp = tempfile::tempdir().unwrap();
         let helper = FerrumLineHelper::new(&[], &test_config(temp.path().to_path_buf()));
@@ -6512,6 +6569,7 @@ mod context_pressure_tests {
             "/skill <name> [args]",
             "/skill:<name> [args]",
             "/usage [day|week|month]",
+            "/hosts [price|cache|latency|throughput|uptime|ctx|out]",
             "/perf [on|off]",
             "/mcp [on|off|status|list]",
             "/colors [auto|on|off]",
@@ -10510,6 +10568,106 @@ fn render_bash_output(command: &str, output: &builtin_tools::bash::BashOutput) -
     )
 }
 
+async fn run_hosts_command(
+    input: &str,
+    config: &mut Config,
+    state: &mut AgentSession,
+) -> Result<()> {
+    let mut parts = input.split_whitespace();
+    let _command = parts.next();
+    let sort = providers::hosts::SortKey::parse(parts.next())?;
+    if let Some(extra) = parts.next() {
+        anyhow::bail!("{} got extra argument: {extra}", providers::hosts::USAGE);
+    }
+    let model = config.provider_model.clone();
+    let Some(mut hosts) = providers::hosts::list_hosts(&config.provider, &model).await? else {
+        println!(
+            "{}",
+            terminal_text::sanitize(&providers::hosts::format_single_host_detail(
+                &config.provider_name,
+                &model,
+                Some(config.max_context_tokens as u64),
+            ))
+        );
+        return Ok(());
+    };
+    if hosts.is_empty() {
+        println!(
+            "no hosting providers reported for {}",
+            terminal_text::sanitize(&model)
+        );
+        return Ok(());
+    }
+    if providers::hosts::sort_hosts(&mut hosts, sort) {
+        println!(
+            "no {} data available for {}; showing price order",
+            sort.as_str(),
+            terminal_text::sanitize(&model)
+        );
+    }
+    let pinned = config.session_hosts_pin().map(str::to_string);
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        println!(
+            "{}",
+            terminal_text::sanitize(&providers::hosts::format_compact_list(&hosts, sort))
+        );
+        return Ok(());
+    }
+    println!(
+        "{}",
+        terminal_text::sanitize(&providers::hosts::list_header(&hosts))
+    );
+    let items = hosts
+        .iter()
+        .map(|host| {
+            PickerItem::new(
+                host.slug.clone(),
+                terminal_text::sanitize(&host.display_name()),
+            )
+            .with_description(terminal_text::sanitize(
+                &providers::hosts::picker_description(host, sort),
+            ))
+            .current(pinned.as_deref() == Some(host.slug.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let title = format!(
+        "Select hosting provider for {}",
+        terminal_text::sanitize(&model)
+    );
+    let Some(slug) = picker::pick(&title, &items)? else {
+        return Ok(());
+    };
+    let Some(host) = hosts.iter().find(|host| host.slug == slug) else {
+        return Ok(());
+    };
+    println!(
+        "{}",
+        terminal_text::sanitize(&providers::hosts::format_host_detail(host, &model))
+    );
+    if pinned.as_deref() == Some(slug.as_str()) {
+        config.set_session_hosts_pin(None)?;
+        state.session.append_hosts_pin(None)?;
+        println!(
+            "unpinned host for this session: {}",
+            terminal_text::sanitize(&slug)
+        );
+    } else if !host.supports_tools {
+        println!(
+            "host {} does not support tool calling; not pinned",
+            terminal_text::sanitize(&slug)
+        );
+    } else {
+        config.set_session_hosts_pin(Some(&slug))?;
+        state.session.append_hosts_pin(Some(&slug))?;
+        println!(
+            "pinned host for this session: {}",
+            terminal_text::sanitize(&slug)
+        );
+    }
+    Ok(())
+}
+
 fn handle_command(
     input: &str,
     config: &mut Config,
@@ -10539,6 +10697,9 @@ fn handle_command(
             println!("  /model [name]         choose model or set directly");
             println!("  /login <provider>     authenticate: openai|openai-codex");
             println!("  /usage [period]       show token usage: day|week|month");
+            println!(
+                "  /hosts [key]          show hosting providers: price|cache|latency|throughput|uptime|ctx|out"
+            );
             println!("  /perf [on|off]       show last turn performance or toggle summaries");
             println!("  /provider [name]      choose provider or set directly");
             println!("  /mcp [on|off|status|list] show or toggle MCP tools");
@@ -10745,6 +10906,9 @@ fn handle_command(
         }
         "/login" => {
             anyhow::bail!("/login is async; this command should be handled before sync commands")
+        }
+        "/hosts" => {
+            anyhow::bail!("/hosts is async; this command should be handled before sync commands")
         }
         "/usage" => {
             let period = usage::UsagePeriod::parse(parts.next())?;

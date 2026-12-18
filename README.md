@@ -257,10 +257,12 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /model [name]
 /login <provider>
 /usage [day|week|month]
+/hosts [price|cache|latency|throughput|uptime|ctx|out]
 /perf [on|off]
 /provider [name]
 /mcp [on|off|status|list]
 /thinking [off|minimal|low|medium|high|xhigh|max]
+/safety [low|medium|high]
 /diff [unified|compact|full|words|side_by_side]
 /colors [auto|on|off]
 /palette [name]

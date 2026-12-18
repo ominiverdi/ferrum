@@ -74,6 +74,7 @@ pub struct OpenAiCompatProvider {
     stream_usage: bool,
     reasoning_history_field: ChatReasoningHistoryField,
     timeout: Option<Duration>,
+    routing: Option<serde_json::Value>,
     client: Client,
 }
 
@@ -343,8 +344,16 @@ impl OpenAiCompatProvider {
             streaming,
             stream_usage,
             timeout: timeout_seconds.map(Duration::from_secs),
+            routing: None,
             client: Client::builder().redirect(Policy::none()).build()?,
         })
+    }
+
+    /// Attaches provider routing preferences passed verbatim as the request
+    /// body `provider` object (used by OpenRouter to pick upstream hosts).
+    pub fn with_routing(mut self, routing: Option<serde_json::Value>) -> Self {
+        self.routing = routing;
+        self
     }
 
     fn initial_response_timeout(&self) -> Duration {
@@ -413,6 +422,7 @@ impl Provider for OpenAiCompatProvider {
                 reasoning_effort,
                 stream: false,
                 stream_options: None,
+                provider: self.routing.as_ref(),
             };
             emit_cache_diagnostics(options.cache_diagnostics, &request.messages, &request.tools);
 
@@ -640,6 +650,7 @@ async fn send_openai_compat_stream_request(
         stream_options: include_usage.then_some(ChatStreamOptions {
             include_usage: true,
         }),
+        provider: provider.routing.as_ref(),
     };
     emit_cache_diagnostics(
         request_options.cache_diagnostics,
@@ -1082,6 +1093,8 @@ struct ChatRequest<'a> {
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream_options: Option<ChatStreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<&'a serde_json::Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -4903,12 +4916,34 @@ data: {"type":"response.completed","response":{"output":[]}}
             stream_options: Some(ChatStreamOptions {
                 include_usage: true,
             }),
+            provider: None,
         };
 
         let json = serde_json::to_value(request).unwrap();
 
         assert_eq!(json["stream"], true);
         assert_eq!(json["stream_options"]["include_usage"], true);
+        assert!(json.get("provider").is_none());
+    }
+
+    #[test]
+    fn serializes_provider_routing_preferences_verbatim() {
+        let routing = serde_json::json!({"sort": "price", "allow_fallbacks": true});
+        let request = ChatRequest {
+            model: "m",
+            messages: Vec::new(),
+            tools: Vec::new(),
+            tool_choice: None,
+            reasoning_effort: None,
+            stream: false,
+            stream_options: None,
+            provider: Some(&routing),
+        };
+
+        let json = serde_json::to_value(request).unwrap();
+
+        assert_eq!(json["provider"]["sort"], "price");
+        assert_eq!(json["provider"]["allow_fallbacks"], true);
     }
 
     #[test]
@@ -4947,6 +4982,7 @@ data: {"type":"response.completed","response":{"output":[]}}
                     reasoning_effort: openai_compatible_reasoning_effort(thinking),
                     stream,
                     stream_options: None,
+                    provider: None,
                 };
                 let json = serde_json::to_value(request).unwrap();
                 assert_eq!(
