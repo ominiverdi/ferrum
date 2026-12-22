@@ -315,13 +315,17 @@ fn print_perf_aggregates_streamed_tool_and_reasoning_requests() {
         .find(|line| line.starts_with("perf:"))
         .unwrap();
     let fields = perf.split(" | ").collect::<Vec<_>>();
-    assert_eq!(fields.len(), 6, "{perf}");
+    assert_eq!(fields.len(), 7, "{perf}");
     assert_eq!(fields[0], "perf: 2 requests");
     assert_eq!(fields[3], "tot 1,574 tok");
     assert!(fields[4].starts_with("ctx "), "{perf}");
     assert!(fields[4].contains('/'), "{perf}");
     assert!(fields[4].ends_with('%'), "{perf}");
     assert!(fields[5].starts_with("turn "), "{perf}");
+    // The line ends with the provider and model that produced the numbers.
+    let (provider, model) = fields[6].split_once(':').expect("provider:model");
+    assert!(!provider.is_empty(), "{perf}");
+    assert!(!model.is_empty(), "{perf}");
     assert!(!perf.contains("final"));
     assert!(!perf.contains("Speed"));
     assert!(!perf.contains('~'));

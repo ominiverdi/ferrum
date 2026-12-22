@@ -137,6 +137,9 @@ impl TurnPerformance {
             format!("{:.1}s", self.total.as_secs_f64())
         };
         let _ = write!(output, " | turn {duration}");
+        // Attribution last, so a copied line always says which provider and
+        // model produced the numbers above.
+        let _ = write!(output, " | {}:{}", self.provider, self.model);
         output
     }
 
@@ -577,7 +580,31 @@ mod tests {
 
         assert_eq!(
             performance.compact_summary(),
-            "perf: 2 requests | TTFT 1.00/1.09/1.18s | 50.0/60.4/67.3 t/s | tot 302 tok | turn 21.4s"
+            "perf: 2 requests | TTFT 1.00/1.09/1.18s | 50.0/60.4/67.3 t/s | tot 302 tok | turn 21.4s | openai-codex:gpt-5.3-codex"
+        );
+    }
+
+    #[test]
+    fn compact_summary_attributes_slash_containing_model_ids() {
+        let performance = TurnPerformance {
+            provider: "openrouter".to_string(),
+            model: "deepseek/deepseek-v4.1-flash".to_string(),
+            total: Duration::from_secs(3),
+            requests: vec![request(
+                1,
+                ModelRequestKind::Agent,
+                10,
+                Some(10),
+                Some(40),
+                false,
+            )],
+            context: None,
+        };
+
+        assert!(
+            performance
+                .compact_summary()
+                .ends_with(" | openrouter:deepseek/deepseek-v4.1-flash")
         );
     }
 
@@ -593,7 +620,7 @@ mod tests {
 
         assert_eq!(
             performance.compact_summary(),
-            "perf: 1 request | TTFT n/a | n/a t/s | tot ~12 tok | turn 8ms"
+            "perf: 1 request | TTFT n/a | n/a t/s | tot ~12 tok | turn 8ms | fake:fake"
         );
         assert!(performance.detailed_summary().contains(
             "request 1 (agent): TTFT n/a, generation n/a, n/a t/s, tot ~12 tok (estimated), total 7ms"
@@ -619,7 +646,7 @@ mod tests {
 
         assert_eq!(
             performance.compact_summary(),
-            "perf: 1 request | TTFT 100ms | ~20.0 t/s | tot ~20 tok | turn 2.0s"
+            "perf: 1 request | TTFT 100ms | ~20.0 t/s | tot ~20 tok | turn 2.0s | openai-compatible:local"
         );
     }
 
@@ -850,7 +877,7 @@ mod tests {
         ]);
         assert_eq!(
             performance.compact_summary(),
-            "perf: 2 requests | TTFT 500ms | 100.0 t/s | tot ~1,150 tok | turn 10.0s"
+            "perf: 2 requests | TTFT 500ms | 100.0 t/s | tot ~1,150 tok | turn 10.0s | mock:mock"
         );
         let detail = performance.detailed_summary();
         assert!(detail.contains("TTFT: 500ms (1/1 measured)"));
@@ -874,7 +901,7 @@ mod tests {
         ]);
         assert_eq!(
             performance.compact_summary(),
-            "perf: 3 requests | TTFT 100/300/500ms | 100.0 t/s | tot ~200 tok | turn 10.0s"
+            "perf: 3 requests | TTFT 100/300/500ms | 100.0 t/s | tot ~200 tok | turn 10.0s | mock:mock"
         );
         let detail = performance.detailed_summary();
         assert!(detail.contains("TTFT: 100/300/500ms (2/3 measured)"));
@@ -905,7 +932,7 @@ mod tests {
         ]);
         assert_eq!(
             performance.compact_summary(),
-            "perf: 2 requests | TTFT 1.00/1.00/1.00s | ~50.0/66.7/100.0 t/s | tot ~200 tok | turn 10.0s"
+            "perf: 2 requests | TTFT 1.00/1.00/1.00s | ~50.0/66.7/100.0 t/s | tot ~200 tok | turn 10.0s | mock:mock"
         );
     }
 
@@ -924,7 +951,7 @@ mod tests {
         ]);
         assert_eq!(
             performance.compact_summary(),
-            "perf: 2 requests | TTFT 100/200/300ms | 100.0 t/s | tot n/a | turn 10.0s"
+            "perf: 2 requests | TTFT 100/200/300ms | 100.0 t/s | tot n/a | turn 10.0s | mock:mock"
         );
         assert!(
             performance
@@ -947,7 +974,7 @@ mod tests {
             assert_eq!(performance.requests[0].tokens_per_second(), None);
             assert_eq!(
                 performance.compact_summary(),
-                "perf: 1 request | TTFT 10ms | n/a t/s | tot 1 tok | turn 10.0s"
+                "perf: 1 request | TTFT 10ms | n/a t/s | tot 1 tok | turn 10.0s | mock:mock"
             );
         }
     }
@@ -966,7 +993,7 @@ mod tests {
         let performance = turn(vec![interrupted]);
         assert_eq!(
             performance.compact_summary(),
-            "perf: 1 request | TTFT n/a | n/a t/s | tot 90 tok | turn 10.0s"
+            "perf: 1 request | TTFT n/a | n/a t/s | tot 90 tok | turn 10.0s | mock:mock"
         );
         assert!(
             performance
@@ -980,7 +1007,7 @@ mod tests {
         let performance = turn(Vec::new());
         assert_eq!(
             performance.compact_summary(),
-            "perf: 0 requests | turn 10.0s"
+            "perf: 0 requests | turn 10.0s | mock:mock"
         );
         assert!(
             performance

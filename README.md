@@ -282,7 +282,7 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 
 `/goal` shows one session-scoped note, `/goal <text>` replaces it, and `/goal clear` removes it. The note is limited to 4096 bytes, persists with the session, and does not trigger model work.
 
-`/perf` shows timing and throughput for each completed model request in the last turn. `/perf on|off` toggles a compact summary after each completed turn, and `--perf` enables summaries at startup. Print-mode summaries go to stderr so stdout remains pipe-safe. TTFT and throughput are `n/a` for non-streaming providers; estimated token counts and rates use a `~` prefix. Performance data is process-local and is not written to session history.
+`/perf` shows timing and throughput for each completed model request in the last turn. `/perf on|off` toggles a compact summary after each completed turn, and `--perf` enables summaries at startup. Print-mode summaries go to stderr so stdout remains pipe-safe. TTFT and throughput are `n/a` for non-streaming providers; estimated token counts and rates use a `~` prefix. The compact line ends with the `provider:model` that produced the numbers, using the provider id sent upstream. Performance data is process-local and is not written to session history.
 
 Interactive mode also supports command completion and hints via Tab for slash commands, selected command arguments, `/palette`, `/skill:`, and `/image` paths. After the `/model` picker loads successfully, its provider model ids are available to `/model <Tab>` completion until the active provider changes.
 
