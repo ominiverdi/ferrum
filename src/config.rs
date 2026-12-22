@@ -37,6 +37,8 @@ pub struct Config {
     pub color_mode: ColorMode,
     pub colors: ColorPalette,
     pub diff_mode: DiffMode,
+    #[serde(default)]
+    pub markdown: MarkdownMode,
     pub safety: SafetyLevel,
     pub tools_allow: Option<Vec<String>>,
     pub tools_deny: Vec<String>,
@@ -120,6 +122,33 @@ pub enum DiffMode {
     Full,
     Words,
     SideBySide,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkdownMode {
+    #[default]
+    Off,
+    Auto,
+}
+
+impl MarkdownMode {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "auto" => Ok(Self::Auto),
+            "off" => Ok(Self::Off),
+            other => {
+                anyhow::bail!("unsupported markdown mode: {other}; expected auto or off")
+            }
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -300,6 +329,7 @@ struct FileConfig {
     mcp_enabled: Option<bool>,
     color: Option<String>,
     diff_mode: Option<String>,
+    markdown: Option<String>,
     safety: Option<String>,
     skills: Option<FileSkillsConfig>,
     tools: Option<FileToolsConfig>,
@@ -562,6 +592,12 @@ impl Config {
                 .map(DiffMode::parse)
                 .transpose()?
                 .unwrap_or(DiffMode::Unified),
+            markdown: file_config
+                .markdown
+                .as_deref()
+                .map(MarkdownMode::parse)
+                .transpose()?
+                .unwrap_or(MarkdownMode::Off),
             safety: file_config
                 .safety
                 .as_deref()
@@ -992,7 +1028,27 @@ impl Config {
         Ok(path)
     }
 
+    /// Saves `mode` as the default for new sessions.
+    pub fn save_markdown_mode(&mut self, mode: MarkdownMode) -> Result<()> {
+        self.save_string_preference("markdown", mode.as_str(), "markdown preference")?;
+        self.markdown = mode;
+        Ok(())
+    }
+
+    /// Saves `enabled` as the default for new sessions.
     pub fn save_perf_enabled(&mut self, enabled: bool) -> Result<()> {
+        self.save_value_preference("perf_enabled", value(enabled), "performance preference")?;
+        self.perf_enabled = enabled;
+        Ok(())
+    }
+
+    fn save_string_preference(&self, key: &str, setting: &str, label: &str) -> Result<()> {
+        self.save_value_preference(key, value(setting), label)
+    }
+
+    /// Writes one top-level key into config.toml, preserving comments, decor,
+    /// unrelated settings, and the target file identity.
+    fn save_value_preference(&self, key: &str, setting: Item, label: &str) -> Result<()> {
         let path = self.config_dir.join("config.toml");
         let (text, expected) = match atomic_file::target_identity(&path)? {
             Some(_) => {
@@ -1005,25 +1061,17 @@ impl Config {
             .parse::<DocumentMut>()
             .map_err(|_| anyhow::anyhow!("failed to parse {} as editable TOML", path.display()))?;
         let root = document.as_table_mut();
-        if let Some(existing) = root.get_mut("perf_enabled") {
+        if let Some(existing) = root.get_mut(key) {
             let decor = existing.as_value().map(|value| value.decor().clone());
-            *existing = value(enabled);
+            *existing = setting;
             if let (Some(decor), Some(value)) = (decor, existing.as_value_mut()) {
                 *value.decor_mut() = decor;
             }
         } else {
-            root.insert("perf_enabled", value(enabled));
+            root.insert(key, setting);
         }
-        atomic_file::replace(&path, document.to_string().as_bytes(), expected).with_context(
-            || {
-                format!(
-                    "failed to save performance preference in {}",
-                    path.display()
-                )
-            },
-        )?;
-        self.perf_enabled = enabled;
-        Ok(())
+        atomic_file::replace(&path, document.to_string().as_bytes(), expected)
+            .with_context(|| format!("failed to save {label} in {}", path.display()))
     }
 
     pub fn sessions_dir(&self) -> PathBuf {
@@ -2660,5 +2708,43 @@ routing = { sort = "price" }
                 .contains("routing requires type = \"openai-compatible\""),
             "{error}"
         );
+    }
+
+    #[test]
+    fn parses_markdown_config_and_defaults_to_off() {
+        let dir = TempDir::new().unwrap();
+        let default_config = Config::load_from_dir(dir.path().to_path_buf()).unwrap();
+        assert_eq!(default_config.markdown, MarkdownMode::Off);
+
+        fs::write(dir.path().join("config.toml"), "markdown = \"auto\"\n").unwrap();
+        let config = Config::load_from_dir(dir.path().to_path_buf()).unwrap();
+        assert_eq!(config.markdown, MarkdownMode::Auto);
+
+        fs::write(dir.path().join("config.toml"), "markdown = \"on\"\n").unwrap();
+        let error = Config::load_from_dir(dir.path().to_path_buf()).unwrap_err();
+        assert!(
+            error.to_string().contains("unsupported markdown mode: on"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn save_markdown_mode_preserves_comments_and_reloads() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("config.toml"),
+            "# keep this comment\nmarkdown = \"off\" # keep preference comment\nthinking = \"high\"\n",
+        )
+        .unwrap();
+        let mut config = Config::load_from_dir(dir.path().to_path_buf()).unwrap();
+        assert_eq!(config.markdown, MarkdownMode::Off);
+        config.save_markdown_mode(MarkdownMode::Auto).unwrap();
+        assert_eq!(config.markdown, MarkdownMode::Auto);
+        let text = fs::read_to_string(dir.path().join("config.toml")).unwrap();
+        assert!(text.contains("# keep this comment"), "{text}");
+        assert!(text.contains("# keep preference comment"), "{text}");
+        assert!(text.contains("thinking = \"high\""), "{text}");
+        let reloaded = Config::load_from_dir(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reloaded.markdown, MarkdownMode::Auto);
     }
 }

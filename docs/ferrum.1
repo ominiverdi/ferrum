@@ -297,6 +297,19 @@ Open the safety-level picker, or set the level directly.
 \f[B]/diff\f[R] [MODE]
 Open the diff-mode picker, or set the mode directly.
 .TP
+\f[B]/markdown\f[R] [auto|off]
+Reformat GFM pipe tables to the terminal width and render ATX headings
+(\f[V]auto\f[R]) or print assistant text verbatim (\f[V]off\f[R], the
+default).
+Only tables and headings change; prose, code blocks, and other markdown
+punctuation are left alone, and the session keeps raw markdown.
+Heading text uses the \f[V]heading\f[R] palette entry (bold yellow by default) and the \f[V]#\f[R] markers use \f[V]heading_marker\f[R] (dim by default), so headings stand out from separators and thinking text.
+Print mode, piped output, and the ACP adapter stay verbatim.
+Tables that do not fit fall back to a vertical \f[V]- column: value\f[R]
+layout.
+The setting is saved for the current session and as the default for new
+sessions.
+.TP
 \f[B]/colors\f[R] [MODE]
 Open the color-mode picker, or set the mode directly.
 .TP

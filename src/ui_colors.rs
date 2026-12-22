@@ -63,6 +63,11 @@ const PALETTE_FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Palette keys introduced after the first seeded palettes shipped. Older files
+/// gain these keys at their built-in values; keys a user removed themselves are
+/// left alone because only this list is ever appended.
+const PALETTE_ADDED_KEYS: &[&str] = &["heading", "heading_marker"];
+
 pub fn seed_palettes(config_dir: &Path) {
     let palette_dir = config_dir.join("color-palettes");
     if fs::create_dir_all(&palette_dir).is_err() {
@@ -72,8 +77,59 @@ pub fn seed_palettes(config_dir: &Path) {
         let path = palette_dir.join(name);
         if !path.exists() {
             let _ = atomic_file::replace(&path, content.as_bytes(), None);
+            continue;
         }
+        let _ = append_missing_palette_keys(&path, content);
     }
+}
+
+/// Adds palette keys that the file does not define yet, leaving existing values,
+/// comments, and formatting untouched. Returns true when the file was updated.
+///
+/// Seeded palettes are user-owned: this only appends keys introduced after the
+/// file was written, so an older copy keeps its colors and gains the new tokens
+/// at their built-in values.
+fn append_missing_palette_keys(path: &Path, builtin: &str) -> Result<bool> {
+    let (text, identity) = atomic_file::read_text_with_identity(path)?;
+    let Ok(existing) = text.parse::<toml::Value>() else {
+        return Ok(false);
+    };
+    let Some(existing) = existing.as_table() else {
+        return Ok(false);
+    };
+    let Ok(builtin_value) = builtin.parse::<toml::Value>() else {
+        return Ok(false);
+    };
+    let Some(builtin_table) = builtin_value.as_table() else {
+        return Ok(false);
+    };
+    if text.lines().any(|line| line.trim_start().starts_with('[')) {
+        // Section headers would capture appended keys; leave the file alone.
+        return Ok(false);
+    }
+    let mut additions = Vec::new();
+    for key in PALETTE_ADDED_KEYS {
+        if existing.contains_key(*key) {
+            continue;
+        }
+        let Some(value) = builtin_table.get(*key).and_then(|value| value.as_str()) else {
+            continue;
+        };
+        additions.push(format!("{key} = \"{value}\""));
+    }
+    if additions.is_empty() {
+        return Ok(false);
+    }
+    let mut updated = text;
+    if !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    for addition in &additions {
+        updated.push_str(addition);
+        updated.push('\n');
+    }
+    atomic_file::replace(path, updated.as_bytes(), Some(identity))?;
+    Ok(true)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,6 +138,8 @@ pub enum ColorToken {
     Hr,
     Assistant,
     Thinking,
+    Heading,
+    HeadingMarker,
     Tool,
     ToolOutput,
     Status,
@@ -101,6 +159,8 @@ pub struct ColorPalette {
     pub hr: String,
     pub assistant: String,
     pub thinking: String,
+    pub heading: String,
+    pub heading_marker: String,
     pub tool: String,
     pub tool_output: String,
     pub status: String,
@@ -121,6 +181,8 @@ impl Default for ColorPalette {
             hr: "bold".to_string(),
             assistant: "default".to_string(),
             thinking: "dim".to_string(),
+            heading: "bold magenta".to_string(),
+            heading_marker: "dim".to_string(),
             tool: "cyan".to_string(),
             tool_output: "dim".to_string(),
             status: "dim".to_string(),
@@ -210,6 +272,8 @@ impl ColorPalette {
                 "hr" | "separator" | "rule" => palette.hr = value,
                 "assistant" | "assistant_text" => palette.assistant = value,
                 "thinking" | "thinking_text" => palette.thinking = value,
+                "heading" | "header" => palette.heading = value,
+                "heading_marker" | "header_marker" => palette.heading_marker = value,
                 "tool" | "tool_title" => palette.tool = value,
                 "tool_output" | "result" => palette.tool_output = value,
                 "status" | "notice" => palette.status = value,
@@ -292,6 +356,8 @@ impl ColorPalette {
             ColorToken::Hr => &self.hr,
             ColorToken::Assistant => &self.assistant,
             ColorToken::Thinking => &self.thinking,
+            ColorToken::Heading => &self.heading,
+            ColorToken::HeadingMarker => &self.heading_marker,
             ColorToken::Tool => &self.tool,
             ColorToken::ToolOutput => &self.tool_output,
             ColorToken::Status => &self.status,
@@ -705,6 +771,42 @@ mod tests {
     }
 
     #[test]
+    fn heading_tokens_default_to_bold_magenta_and_dim_markers() {
+        let palette = ColorPalette::default();
+        assert_eq!(palette.spec(ColorToken::Heading), "bold magenta");
+        assert_eq!(palette.spec(ColorToken::HeadingMarker), "dim");
+        assert_eq!(
+            palette.paint_stdout(ColorToken::Heading, ColorMode::On, "Title"),
+            "\x1b[1;35mTitle\x1b[0m"
+        );
+        assert_eq!(
+            palette.paint_stdout(ColorToken::HeadingMarker, ColorMode::On, "## "),
+            "\x1b[2m## \x1b[0m"
+        );
+        assert_eq!(
+            palette.paint_stdout(ColorToken::Heading, ColorMode::Off, "Title"),
+            "Title"
+        );
+    }
+
+    #[test]
+    fn heading_tokens_accept_keys_and_aliases() {
+        let palette = ColorPalette::from_entries([
+            ("header".to_string(), Some("magenta".to_string())),
+            ("header_marker".to_string(), Some("245".to_string())),
+        ]);
+        assert_eq!(palette.heading, "magenta");
+        assert_eq!(palette.heading_marker, "245");
+
+        let palette = ColorPalette::from_entries([
+            ("heading".to_string(), Some("cyan".to_string())),
+            ("heading_marker".to_string(), Some("bold".to_string())),
+        ]);
+        assert_eq!(palette.heading, "cyan");
+        assert_eq!(palette.heading_marker, "bold");
+    }
+
+    #[test]
     fn loads_partial_palette_entries() {
         let palette = ColorPalette::from_entries([
             ("prompt".to_string(), Some("magenta".to_string())),
@@ -769,6 +871,25 @@ mod tests {
         for (name, content) in PALETTE_FILES {
             let raw = toml::from_str(content).unwrap();
             let palette = ColorPalette::from_raw_entries(raw, true).unwrap();
+            assert!(
+                !palette.heading.trim().is_empty() && !palette.heading_marker.trim().is_empty(),
+                "{name}: missing heading tokens"
+            );
+            assert_ne!(palette.heading, palette.hr, "{name}: heading matches hr");
+            let heading_style = AnsiStyle::parse(&palette.heading).unwrap();
+            assert!(
+                !heading_style.codes.iter().any(|code| code == "2"),
+                "{name}: dim heading"
+            );
+            if let Some(hex) = palette.heading.strip_prefix('#') {
+                let foreground = luminance(parse_hex_rgb(hex).unwrap());
+                let contrast =
+                    (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+                assert!(
+                    contrast >= 3.0,
+                    "{name}: heading contrast is {contrast:.2}:1"
+                );
+            }
             let style = AnsiStyle::parse(&palette.hr).unwrap();
             assert!(
                 !style.codes.iter().any(|code| code == "2"),
@@ -790,6 +911,75 @@ mod tests {
     }
 
     #[test]
+    fn appends_new_palette_keys_to_existing_seeded_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let palette_dir = temp.path().join("color-palettes");
+        fs::create_dir_all(&palette_dir).unwrap();
+        let path = palette_dir.join("monokai.toml");
+        fs::write(
+            &path,
+            "# my comment\nthinking = \"#111111\"\nhighlight = \"#222222\"\nhr = \"#333333\"\n",
+        )
+        .unwrap();
+
+        seed_palettes(temp.path());
+
+        let updated = fs::read_to_string(&path).unwrap();
+        assert!(updated.contains("# my comment"), "{updated}");
+        assert!(updated.contains("thinking = \"#111111\""), "{updated}");
+        assert!(updated.contains("heading = \"bold #a6e22e\""), "{updated}");
+        assert!(
+            updated.contains("heading_marker = \"#75715e\""),
+            "{updated}"
+        );
+        let palette = ColorPalette::load_palette_file(&path).unwrap();
+        assert_eq!(palette.thinking, "#111111");
+        assert_eq!(palette.heading, "bold #a6e22e");
+        assert_eq!(palette.hr, "#333333");
+    }
+
+    #[test]
+    fn palette_migration_is_idempotent_and_keeps_user_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let palette_dir = temp.path().join("color-palettes");
+        fs::create_dir_all(&palette_dir).unwrap();
+        let path = palette_dir.join("nord.toml");
+        fs::write(&path, "heading = \"bold cyan\"\n").unwrap();
+
+        seed_palettes(temp.path());
+        let first = fs::read_to_string(&path).unwrap();
+        seed_palettes(temp.path());
+        let second = fs::read_to_string(&path).unwrap();
+
+        assert_eq!(first, second);
+        assert_eq!(first.matches("heading =").count(), 1);
+        assert!(first.contains("heading = \"bold cyan\""), "{first}");
+        assert!(first.contains("heading_marker ="), "{first}");
+    }
+
+    #[test]
+    fn palette_migration_skips_files_with_sections_or_broken_toml() {
+        let temp = tempfile::tempdir().unwrap();
+        let palette_dir = temp.path().join("color-palettes");
+        fs::create_dir_all(&palette_dir).unwrap();
+        let sectioned = palette_dir.join("gruvbox.toml");
+        fs::write(&sectioned, "hr = \"#333333\"\n\n[extra]\nnote = \"x\"\n").unwrap();
+        let broken = palette_dir.join("dracula.toml");
+        fs::write(&broken, "hr = \"#333333\"\nbroken =\n").unwrap();
+
+        seed_palettes(temp.path());
+
+        assert_eq!(
+            fs::read_to_string(&sectioned).unwrap(),
+            "hr = \"#333333\"\n\n[extra]\nnote = \"x\"\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&broken).unwrap(),
+            "hr = \"#333333\"\nbroken =\n"
+        );
+    }
+
+    #[test]
     fn repairs_partial_palette_seed_without_overwriting_existing_files() {
         let temp = tempfile::tempdir().unwrap();
         let palette_dir = temp.path().join("color-palettes");
@@ -798,10 +988,14 @@ mod tests {
 
         seed_palettes(temp.path());
 
-        assert_eq!(
-            fs::read_to_string(palette_dir.join("ansi-dark.toml")).unwrap(),
-            "custom = true\n"
+        // Existing content is preserved; only the added palette keys are appended.
+        let seeded = fs::read_to_string(palette_dir.join("ansi-dark.toml")).unwrap();
+        assert!(seeded.starts_with("custom = true\n"), "{seeded}");
+        assert!(
+            seeded.contains("heading = \"bold bright-magenta\""),
+            "{seeded}"
         );
+        assert!(seeded.contains("heading_marker = \"gray\""), "{seeded}");
         assert!(palette_dir.join("tokyonight.toml").is_file());
         assert_eq!(
             ColorPalette::load_palette_file(&palette_dir.join("monokai.toml"))

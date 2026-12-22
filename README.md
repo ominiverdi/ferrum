@@ -264,6 +264,7 @@ In active interactive turns, `Esc` aborts the current model/tool turn and return
 /thinking [off|minimal|low|medium|high|xhigh|max]
 /safety [low|medium|high]
 /diff [unified|compact|full|words|side_by_side]
+/markdown [auto|off]
 /colors [auto|on|off]
 /palette [name]
 /palettes

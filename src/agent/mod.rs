@@ -12,7 +12,8 @@ pub mod tools;
 use crate::{
     atomic_file, auth, cancel,
     config::{
-        ColorMode, Config, DiffMode, ProviderConfig, SafetyLevel, ThinkingLevel, ToolSelection,
+        ColorMode, Config, DiffMode, MarkdownMode, ProviderConfig, SafetyLevel, ThinkingLevel,
+        ToolSelection,
     },
     context, login_setup, mcp,
     picker::{self, PickerItem},
@@ -262,6 +263,10 @@ impl Completer for FerrumLineHelper {
             let start = pos - prefix.len();
             return Ok((start, complete_from_words(prefix, diff_mode_words())));
         }
+        if let Some(prefix) = command_before.strip_prefix("/markdown ") {
+            let start = pos - prefix.len();
+            return Ok((start, complete_from_words(prefix, markdown_words())));
+        }
         if let Some(prefix) = command_before.strip_prefix("/mcp ") {
             let start = pos - prefix.len();
             return Ok((start, complete_from_words(prefix, mcp_words())));
@@ -318,6 +323,7 @@ impl FerrumLineHelper {
         command_hints.insert("/thinking", " off|minimal|low|medium|high|xhigh|max");
         command_hints.insert("/safety", " low|medium|high");
         command_hints.insert("/diff", " unified|compact|full|words|side_by_side");
+        command_hints.insert("/markdown", " auto|off");
         command_hints.insert("/mcp", " on|off|status|list");
         command_hints.insert("/usage", " day|week|month");
         command_hints.insert("/perf", " [on|off]");
@@ -379,6 +385,7 @@ fn slash_command_words() -> &'static [&'static str] {
         "/palette",
         "/palettes",
         "/diff",
+        "/markdown",
         "/image",
         "/usage",
         "/perf",
@@ -486,6 +493,10 @@ fn diff_mode_words() -> &'static [&'static str] {
     &["unified", "compact", "full", "words", "side_by_side"]
 }
 
+fn markdown_words() -> &'static [&'static str] {
+    &["auto", "off"]
+}
+
 fn mcp_words() -> &'static [&'static str] {
     &["on", "off", "status", "list"]
 }
@@ -550,6 +561,23 @@ fn safety_picker_items(config: &Config) -> Vec<PickerItem<String>> {
         PickerItem::new(level.as_str().to_string(), level.as_str())
             .with_description(description)
             .current(level == config.safety)
+    })
+    .collect()
+}
+
+fn markdown_picker_items(current: MarkdownMode) -> Vec<PickerItem<String>> {
+    [
+        (
+            MarkdownMode::Auto,
+            "reformat GFM pipe tables for this terminal",
+        ),
+        (MarkdownMode::Off, "print assistant text verbatim"),
+    ]
+    .into_iter()
+    .map(|(mode, description)| {
+        PickerItem::new(mode.as_str().to_string(), mode.as_str())
+            .with_description(description)
+            .current(mode == current)
     })
     .collect()
 }
@@ -1562,6 +1590,9 @@ pub(crate) fn restore_session_preferences(
     if let Some(diff_mode) = info.diff_mode.as_deref() {
         config.diff_mode = DiffMode::parse(diff_mode)?;
     }
+    if let Some(markdown) = info.markdown.as_deref() {
+        config.markdown = MarkdownMode::parse(markdown)?;
+    }
     if restore_safety && let Some(safety) = info.safety.as_deref() {
         config.safety = SafetyLevel::parse(safety)?;
     }
@@ -1589,7 +1620,7 @@ fn runtime_context(config: &Config, cwd: &Path) -> Result<String> {
 }
 
 fn default_system_prompt_template() -> &'static str {
-    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /hosts [price|cache|latency|throughput|uptime|ctx|out]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
+    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- markdown: {{markdown}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /hosts [price|cache|latency|throughput|uptime|ctx|out]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /markdown [auto|off]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
 }
 
 fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) -> String {
@@ -1630,6 +1661,7 @@ fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) ->
         ),
         ("{{mcp_enabled}}", config.mcp_enabled.to_string()),
         ("{{diff_mode}}", config.diff_mode.as_str().to_string()),
+        ("{{markdown}}", config.markdown.as_str().to_string()),
         ("{{safety}}", config.safety.as_str().to_string()),
         ("{{readable_roots}}", readable_roots),
         ("{{writable_roots}}", writable_roots),
@@ -2166,6 +2198,7 @@ struct TerminalAgentEventSink {
     color_mode: ColorMode,
     colors: ColorPalette,
     diff_mode: DiffMode,
+    markdown: MarkdownMode,
     live_render: Option<LiveRenderState>,
 }
 
@@ -2175,18 +2208,20 @@ impl TerminalAgentEventSink {
         color_mode: ColorMode,
         colors: ColorPalette,
         diff_mode: DiffMode,
+        markdown: MarkdownMode,
     ) -> Self {
         Self {
             interactive,
             color_mode,
             colors,
             diff_mode,
+            markdown,
             live_render: None,
         }
     }
 
     fn finish_live_render(&mut self) -> Result<bool> {
-        let Some(live_render) = self.live_render.take() else {
+        let Some(mut live_render) = self.live_render.take() else {
             return Ok(false);
         };
         live_render.finish()?;
@@ -2206,8 +2241,11 @@ impl AgentEventSink for TerminalAgentEventSink {
             AgentEvent::ModelRequestStarted { request, kind } => {
                 let _ = self.finish_live_render()?;
                 if self.interactive {
-                    self.live_render =
-                        Some(LiveRenderState::new(self.color_mode, self.colors.clone()));
+                    self.live_render = Some(LiveRenderState::new(
+                        self.color_mode,
+                        self.colors.clone(),
+                        self.markdown,
+                    ));
                     if request > 1 && matches!(kind, ModelRequestKind::Agent) {
                         render_turn_separator(self.color_mode, &self.colors);
                         io::stdout().flush()?;
@@ -2231,6 +2269,7 @@ impl AgentEventSink for TerminalAgentEventSink {
                         &message,
                         self.interactive,
                         self.color_mode,
+                        self.markdown,
                         &self.colors,
                     )?;
                 }
@@ -2276,17 +2315,25 @@ struct LiveRenderState {
     color_mode: ColorMode,
     colors: ColorPalette,
     terminal_sanitizer: terminal_text::Sanitizer,
+    tables: Option<crate::markdown::StreamFormatter>,
     thinking_started: bool,
     text_started: bool,
     output_ended_with_newline: bool,
 }
 
 impl LiveRenderState {
-    fn new(color_mode: ColorMode, colors: ColorPalette) -> Self {
+    fn new(color_mode: ColorMode, colors: ColorPalette, markdown: MarkdownMode) -> Self {
+        let tables = match markdown {
+            MarkdownMode::Auto => Some(crate::markdown::StreamFormatter::new(
+                markdown_render_width(),
+            )),
+            MarkdownMode::Off => None,
+        };
         Self {
             color_mode,
             colors,
             terminal_sanitizer: terminal_text::Sanitizer::default(),
+            tables,
             thinking_started: false,
             text_started: false,
             output_ended_with_newline: false,
@@ -2345,15 +2392,13 @@ impl LiveRenderState {
                         )?;
                     }
                 }
-                if !delta.is_empty() {
-                    self.output_ended_with_newline = delta.ends_with('\n');
-                    write_raw_mode_text_styled(
-                        output,
-                        &delta,
-                        ColorToken::Assistant,
-                        self.color_mode,
-                        &self.colors,
-                    )?;
+                let pieces = match &mut self.tables {
+                    Some(tables) => tables.push(&delta),
+                    None => vec![crate::markdown::Piece::Text(delta)],
+                };
+                if !pieces.is_empty() {
+                    self.output_ended_with_newline = markdown_pieces_end_with_newline(&pieces);
+                    write_markdown_pieces(output, &pieces, self.color_mode, &self.colors)?;
                 }
             }
             providers::StreamEvent::OutputActivity => {}
@@ -2361,14 +2406,21 @@ impl LiveRenderState {
         Ok(())
     }
 
-    fn finish(&self) -> Result<()> {
+    fn finish(&mut self) -> Result<()> {
         let mut stdout = io::stdout().lock();
         self.finish_to(&mut stdout)?;
         stdout.flush()?;
         Ok(())
     }
 
-    fn finish_to(&self, output: &mut impl Write) -> Result<()> {
+    fn finish_to(&mut self, output: &mut impl Write) -> Result<()> {
+        if let Some(tables) = &mut self.tables {
+            let tail = tables.finish();
+            if !tail.is_empty() {
+                self.output_ended_with_newline = markdown_pieces_end_with_newline(&tail);
+                write_markdown_pieces(output, &tail, self.color_mode, &self.colors)?;
+            }
+        }
         if (self.thinking_started || self.text_started) && !self.output_ended_with_newline {
             output.write_all(b"\r\n")?;
         }
@@ -2396,7 +2448,8 @@ mod live_render_tests {
     fn thinking_only_requests_are_separated_by_newlines() {
         let mut output = Vec::new();
         for _ in 0..2 {
-            let mut render = LiveRenderState::new(ColorMode::Off, ColorPalette::default());
+            let mut render =
+                LiveRenderState::new(ColorMode::Off, ColorPalette::default(), MarkdownMode::Off);
             render
                 .render_event_to(
                     providers::StreamEvent::ThinkingDelta(
@@ -2415,9 +2468,45 @@ mod live_render_tests {
     }
 
     #[test]
+    fn markdown_headings_use_marker_and_heading_tokens() {
+        let colors = ColorPalette::default();
+        let pieces = crate::markdown::format_text("# Title\nbody\n", 80);
+        assert_eq!(
+            paint_markdown_pieces(pieces, ColorMode::On, &colors),
+            "\x1b[2m# \x1b[0m\x1b[1;35mTitle\n\x1b[0mbody\n"
+        );
+
+        let pieces = crate::markdown::format_text("# Title\nbody\n", 80);
+        assert_eq!(
+            paint_markdown_pieces(pieces, ColorMode::Off, &colors),
+            "# Title\nbody\n"
+        );
+    }
+
+    #[test]
+    fn streamed_markdown_headings_are_styled_as_they_arrive() {
+        let mut output = Vec::new();
+        let mut render =
+            LiveRenderState::new(ColorMode::On, ColorPalette::default(), MarkdownMode::Auto);
+        render
+            .render_event_to(
+                providers::StreamEvent::TextDelta("## Section\n".to_string()),
+                &mut output,
+            )
+            .unwrap();
+        render.finish_to(&mut output).unwrap();
+
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "\x1b[2m## \x1b[0m\x1b[1;35mSection\r\n\x1b[0m"
+        );
+    }
+
+    #[test]
     fn streamed_thinking_chunks_remain_contiguous() {
         let mut output = Vec::new();
-        let mut render = LiveRenderState::new(ColorMode::Off, ColorPalette::default());
+        let mut render =
+            LiveRenderState::new(ColorMode::Off, ColorPalette::default(), MarkdownMode::Off);
         for delta in ["**Retrying ", "symlink creation**"] {
             render
                 .render_event_to(
@@ -2437,7 +2526,8 @@ mod live_render_tests {
     #[test]
     fn streamed_thinking_chunks_preserve_blank_lines() {
         let mut output = Vec::new();
-        let mut render = LiveRenderState::new(ColorMode::Off, ColorPalette::default());
+        let mut render =
+            LiveRenderState::new(ColorMode::Off, ColorPalette::default(), MarkdownMode::Off);
         for delta in ["**Planning verification**", "\n\n", "**Checking results**"] {
             render
                 .render_event_to(
@@ -2457,7 +2547,8 @@ mod live_render_tests {
     #[test]
     fn thinking_and_answer_sections_use_single_terminal_newlines() {
         let mut output = Vec::new();
-        let mut render = LiveRenderState::new(ColorMode::Off, ColorPalette::default());
+        let mut render =
+            LiveRenderState::new(ColorMode::Off, ColorPalette::default(), MarkdownMode::Off);
         render
             .render_event_to(
                 providers::StreamEvent::ThinkingDelta("thought".to_string()),
@@ -2510,6 +2601,7 @@ fn render_assistant_response(
     response: &messages::Message,
     interactive: bool,
     color_mode: ColorMode,
+    markdown: MarkdownMode,
     colors: &ColorPalette,
 ) -> Result<()> {
     let output_color_mode = if interactive {
@@ -2531,15 +2623,101 @@ fn render_assistant_response(
         render_hr(output_color_mode, colors);
     }
     let text = response.display_text();
-    print!(
-        "{}",
+    let rendered = if interactive && markdown == MarkdownMode::Auto {
+        paint_markdown_pieces(
+            crate::markdown::format_text(&text, markdown_render_width()),
+            output_color_mode,
+            colors,
+        )
+    } else {
         colors.paint_stdout(ColorToken::Assistant, output_color_mode, &text)
-    );
-    if !text.ends_with('\n') {
+    };
+    print!("{rendered}");
+    if !rendered.ends_with('\n') {
         println!();
     }
     io::stdout().flush()?;
     Ok(())
+}
+
+fn heading_marker(level: usize) -> String {
+    format!("{} ", "#".repeat(level))
+}
+
+/// Heading markers are printed dim; heading text uses the dedicated `heading`
+/// palette entry so it reads as a title and not as a separator.
+fn paint_heading_marker(level: usize, color_mode: ColorMode, colors: &ColorPalette) -> String {
+    colors.paint_stdout(ColorToken::HeadingMarker, color_mode, heading_marker(level))
+}
+
+/// Paints rendered markdown pieces: assistant text, and headings as a dim marker
+/// plus highlighted heading text.
+fn paint_markdown_pieces(
+    pieces: Vec<crate::markdown::Piece>,
+    color_mode: ColorMode,
+    colors: &ColorPalette,
+) -> String {
+    let mut output = String::new();
+    for piece in pieces {
+        match piece {
+            crate::markdown::Piece::Text(text) => {
+                output.push_str(&colors.paint_stdout(ColorToken::Assistant, color_mode, &text));
+            }
+            crate::markdown::Piece::Heading { level, text } => {
+                output.push_str(&paint_heading_marker(level, color_mode, colors));
+                output.push_str(&colors.paint_stdout(ColorToken::Heading, color_mode, &text));
+            }
+        }
+    }
+    output
+}
+
+fn write_markdown_pieces(
+    output: &mut impl Write,
+    pieces: &[crate::markdown::Piece],
+    color_mode: ColorMode,
+    colors: &ColorPalette,
+) -> Result<()> {
+    for piece in pieces {
+        match piece {
+            crate::markdown::Piece::Text(text) => {
+                write_raw_mode_text_styled(
+                    output,
+                    text,
+                    ColorToken::Assistant,
+                    color_mode,
+                    colors,
+                )?;
+            }
+            crate::markdown::Piece::Heading { level, text } => {
+                write_raw_mode_text_styled(
+                    output,
+                    &heading_marker(*level),
+                    ColorToken::HeadingMarker,
+                    color_mode,
+                    colors,
+                )?;
+                write_raw_mode_text_styled(output, text, ColorToken::Heading, color_mode, colors)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn markdown_pieces_end_with_newline(pieces: &[crate::markdown::Piece]) -> bool {
+    match pieces.last() {
+        Some(crate::markdown::Piece::Text(text)) => text.ends_with('\n'),
+        Some(crate::markdown::Piece::Heading { text, .. }) => text.ends_with('\n'),
+        None => false,
+    }
+}
+
+/// Terminal width used for markdown layout.
+fn markdown_render_width() -> usize {
+    crossterm::terminal::size()
+        .map(|(cols, _)| usize::from(cols))
+        .unwrap_or(100)
+        .max(20)
 }
 
 fn emit_tool_metrics_if_enabled(result: &ExecutedToolUse) {
@@ -2893,6 +3071,7 @@ pub(crate) struct AgentSession {
     color_mode: ColorMode,
     colors: ColorPalette,
     diff_mode: DiffMode,
+    markdown: MarkdownMode,
     safety: SafetyLevel,
     readable_roots: Option<Vec<PathBuf>>,
     writable_roots: Vec<PathBuf>,
@@ -2962,6 +3141,9 @@ impl AgentSession {
         if config.perf_enabled {
             session.append_perf_enabled(true)?;
         }
+        if config.markdown != MarkdownMode::Off {
+            session.append_markdown_mode(config.markdown.as_str())?;
+        }
         let cache_diagnostic_scope = cache_diagnostic_scope(session.path());
         Ok(Self {
             session,
@@ -2973,6 +3155,7 @@ impl AgentSession {
             color_mode: config.color_mode,
             colors: config.colors.clone(),
             diff_mode: config.diff_mode,
+            markdown: config.markdown,
             safety: config.safety,
             readable_roots,
             writable_roots: config.writable_roots.clone(),
@@ -3157,6 +3340,7 @@ impl AgentSession {
             color_mode: config.color_mode,
             colors: config.colors.clone(),
             diff_mode: config.diff_mode,
+            markdown: config.markdown,
             safety: config.safety,
             readable_roots,
             writable_roots: config.writable_roots.clone(),
@@ -3188,6 +3372,7 @@ impl AgentSession {
             self.color_mode,
             self.colors.clone(),
             self.diff_mode,
+            self.markdown,
         );
         let outcome = self
             .run_turn_with_events(prompt, config, options, &mut sink)
@@ -6146,6 +6331,47 @@ mod context_pressure_tests {
     }
 
     #[test]
+    fn markdown_command_is_registered_with_hint_and_completion() {
+        let commands = slash_command_words();
+        assert!(commands.contains(&"/markdown"));
+        let temp = tempfile::tempdir().unwrap();
+        let helper = FerrumLineHelper::new(&[], &test_config(temp.path().to_path_buf()));
+        let history = DefaultHistory::default();
+        let ctx = rustyline::Context::new(&history);
+
+        assert_eq!(
+            helper.hint("/markdown", 9, &ctx).as_deref(),
+            Some(" auto|off")
+        );
+        assert_completion(&helper, &ctx, "/markdown a", "auto");
+        assert_completion(&helper, &ctx, "/markdown o", "off");
+    }
+
+    #[test]
+    fn markdown_preference_round_trips_through_the_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = session::JsonlSession::create(
+            temp.path().to_path_buf(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        session.append_markdown_mode("auto").unwrap();
+        let path = session.path().to_path_buf();
+        let info = session::jsonl::session_info(&path).unwrap().unwrap();
+        assert_eq!(info.markdown.as_deref(), Some("auto"));
+
+        let mut config = test_config(temp.path().to_path_buf());
+        assert_eq!(config.markdown, MarkdownMode::Off);
+        restore_session_preferences(&mut config, &path, false, false, false, false, false).unwrap();
+        assert_eq!(config.markdown, MarkdownMode::Auto);
+    }
+
+    #[test]
     fn paste_image_precedes_palette_for_pa_slash_completion() {
         let temp = tempfile::tempdir().unwrap();
         let helper = FerrumLineHelper::new(&[], &test_config(temp.path().to_path_buf()));
@@ -6570,6 +6796,7 @@ mod context_pressure_tests {
             "/skill:<name> [args]",
             "/usage [day|week|month]",
             "/hosts [price|cache|latency|throughput|uptime|ctx|out]",
+            "/markdown [auto|off]",
             "/perf [on|off]",
             "/mcp [on|off|status|list]",
             "/colors [auto|on|off]",
@@ -9306,6 +9533,7 @@ mod context_pressure_tests {
             color_mode: crate::config::ColorMode::Auto,
             colors: ColorPalette::default(),
             diff_mode: crate::config::DiffMode::Unified,
+            markdown: crate::config::MarkdownMode::Off,
             safety: SafetyLevel::Medium,
             tools_allow: None,
             tools_deny: Vec::new(),
@@ -10713,6 +10941,7 @@ fn handle_command(
             println!(
                 "  /diff [mode]          choose or set edit diff: unified|compact|full|words|side_by_side"
             );
+            println!("  /markdown [mode]      choose or set table formatting: auto|off");
             println!("  Alt+I                 attach clipboard image to current draft");
             println!("  Alt+S                 open /session picker");
             println!("  Alt+P                 open /provider picker");
@@ -10800,6 +11029,7 @@ fn handle_command(
                     println!("mcp_enabled: {}", state.mcp_enabled);
                     println!("mcp_connected: {}", state.mcp.is_some());
                     println!("diff_mode: {}", state.diff_mode.as_str());
+                    println!("markdown: {}", state.markdown.as_str());
                     println!("safety: {}", state.safety.as_str());
                     println!("model: {}", terminal_text::sanitize(&config.model));
                     if config.provider_model != config.model {
@@ -11158,6 +11388,30 @@ fn handle_command(
                 state.refresh_runtime_context(config)?;
             }
             println!("diff: {}", state.diff_mode.as_str());
+            Ok(CommandAction::Continue)
+        }
+        "/markdown" => {
+            let selected = match parts.next() {
+                Some(mode) => Some(mode.to_string()),
+                None => picker::pick("Select markdown", &markdown_picker_items(state.markdown))?,
+            };
+            let Some(mode) = selected else {
+                return Ok(CommandAction::Continue);
+            };
+            let parsed = MarkdownMode::parse(&mode)?;
+            if let Some(extra) = parts.next() {
+                anyhow::bail!("usage: /markdown [auto|off], got extra argument: {extra}");
+            }
+            if parsed != config.markdown {
+                config.markdown = parsed;
+                state.markdown = parsed;
+                state.session.append_markdown_mode(parsed.as_str())?;
+                config.save_markdown_mode(parsed).context(
+                    "session preference saved, but failed to save the default for new sessions",
+                )?;
+                state.refresh_runtime_context(config)?;
+            }
+            println!("markdown: {}", state.markdown.as_str());
             Ok(CommandAction::Continue)
         }
         "/image" => {

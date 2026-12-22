@@ -29,7 +29,10 @@ export FERRUM_CONFIG_DIR=/path/to/config
 
 `perf_enabled = true` enables compact performance summaries by default (off if unset). Interactive `/perf on|off` saves this default and the current session's preference immediately, preserving config comments and unrelated settings. Resumed sessions prefer their own saved setting. `--perf` enables summaries for the opened session without changing the default. Timing samples are not saved. Print-mode summaries use stderr; ACP emits no terminal summaries.
 
-## Project-local restrictive policy
+## Markdown tables
+
+`markdown = "auto"` reformats GFM pipe tables (a header row plus a `|---|` delimiter row) into aligned, wrapped tables sized to the terminal and renders ATX headings with dimmed `#` markers plus heading text in the dedicated `heading` palette entry (bold yellow by default, `heading_marker` for the markers); `markdown = "off"` (default) prints assistant text verbatim. Only tables and headings change: prose, code blocks, and every other markdown punctuation (bold, italic, lists, links) stay byte for byte. Tables narrower than 24 columns, or tables whose columns cannot fit, fall back to a vertical `- column: value` layout. Interactive `/markdown auto|off` saves this default and the current session's preference immediately, preserving config comments and unrelated settings. Resumed sessions prefer their own saved setting. Print mode, piped output, and ACP keep raw markdown.
+
 
 Ferrum also loads the nearest `.ferrum/config.toml` from the current working directory or one of its ancestors. A bare project `config.toml` is ignored. ACP resolves this file independently for each session from the canonical `cwd` supplied by the client.
 
@@ -88,6 +91,7 @@ max_tool_rounds = 0
 thinking = "off"
 mcp_enabled = true
 diff_mode = "unified"
+markdown = "off"
 
 [tools]
 allow = ["read", "grep", "find", "bash", "wait"]

@@ -7,6 +7,7 @@ mod cli;
 mod config;
 mod context;
 mod login_setup;
+mod markdown;
 mod mcp;
 mod persistence;
 mod picker;

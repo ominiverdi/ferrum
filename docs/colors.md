@@ -61,6 +61,8 @@ prompt = "DeepSkyBlue1"
 hr = "SteelBlue1"
 assistant = "Grey100"
 thinking = "Orange3"
+heading = "bold Gold1"
+heading_marker = "dim"
 tool = "bold LightSkyBlue3"
 tool_output = "SkyBlue1"
 status = "RoyalBlue1"
@@ -98,6 +100,11 @@ are never overwritten.
 /palette catppuccin
 ```
 
+Seeded palette files are user-owned. When a new Ferrum version introduces palette
+keys, Ferrum appends only those missing keys to existing files and leaves every
+existing value, comment, and blank line untouched; files with TOML sections or
+invalid content are skipped rather than rewritten.
+
 `/palette` shows the current palette, or `default`/`custom` if it does not match
 a named palette. `/palettes` opens the numbered, searchable palette picker.
 `/palette <name>` validates `color-palettes/<name>.toml`, applies it to the
@@ -108,6 +115,28 @@ Missing entries use defaults. Unknown palette keys or invalid color values are
 ignored with a warning when Ferrum starts from `colors.toml`; `/palette <name>`
 rejects invalid palette files before writing them.
 
+## Resolution order
+
+Each token resolves in this order:
+
+```text
+1. color mode off            no ANSI at all; structure such as # markers still prints
+2. colors.toml entry         the selected theme writes here, so a theme is not a separate layer
+3. built-in default          missing keys fall back instead of turning color off
+4. spec "default"/"none"     terminal foreground with no attributes
+```
+
+`/palette <name>` copies `color-palettes/<name>.toml` over `colors.toml`, so
+after selection the theme *is* the `colors.toml` entries; there is no stacked
+runtime theme to debug. Invalid values warn and are ignored in `colors.toml`,
+while `/palette <name>` rejects a palette file before writing it.
+
+The built-in default for `heading` is `bold magenta`, a hue the default palette
+does not otherwise use, so a partial or third-party palette never silently
+inherits a color that clashes with warnings or separators. Every shipped
+palette defines `heading` from its own accent and `heading_marker` from its own
+muted tone.
+
 ## Palette keys
 
 ```text
@@ -115,6 +144,8 @@ prompt       ferrum> prompt
 hr           horizontal separator lines
 assistant    assistant response text
 thinking     provider-supplied thinking/reasoning text
+heading      markdown heading text (/markdown auto)
+heading_marker  markdown heading markers, the # characters (/markdown auto)
 tool         tool call headers
 tool_output  displayed tool output previews
 status       status notices
@@ -133,6 +164,8 @@ Aliases:
 
 ```text
 separator -> hr
+header -> heading
+header_marker -> heading_marker
 rule      -> hr
 ```
 
