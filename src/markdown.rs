@@ -52,10 +52,14 @@ impl Emphasis {
 }
 
 /// A run of text with one inline style.
+///
+/// `target` is set for links and images so callers can emit a terminal
+/// hyperlink without parsing the URL back out of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
     pub text: String,
     pub emphasis: Emphasis,
+    pub target: Option<String>,
 }
 
 impl Span {
@@ -63,6 +67,7 @@ impl Span {
         Self {
             text: text.into(),
             emphasis: Emphasis::None,
+            target: None,
         }
     }
 
@@ -70,6 +75,15 @@ impl Span {
         Self {
             text: text.into(),
             emphasis,
+            target: None,
+        }
+    }
+
+    fn linked(text: impl Into<String>, emphasis: Emphasis, target: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            emphasis,
+            target: Some(target.into()),
         }
     }
 
@@ -417,8 +431,9 @@ fn parse_spans(text: &str, base: Emphasis) -> Vec<Span> {
             && rest.starts_with("![")
             && let Some((alt, url, end)) = parse_link(text, index + 1)
         {
-            push_span(&mut spans, format!("[image] {alt}"), base);
-            push_span(&mut spans, format!(" ({url})"), Emphasis::Link);
+            spans.extend(linked_spans(&format!("[image] {alt}"), base, url));
+            push_span(&mut spans, " ", base);
+            push_linked(&mut spans, format!("({url})"), Emphasis::Link, url);
             index = end;
             continue;
         }
@@ -426,8 +441,9 @@ fn parse_spans(text: &str, base: Emphasis) -> Vec<Span> {
         if ch == '['
             && let Some((label, url, end)) = parse_link(text, index)
         {
-            spans.extend(parse_spans(label, base));
-            push_span(&mut spans, format!(" ({url})"), Emphasis::Link);
+            spans.extend(linked_spans(label, base, url));
+            push_span(&mut spans, " ", base);
+            push_linked(&mut spans, format!("({url})"), Emphasis::Link, url);
             index = end;
             continue;
         }
@@ -435,7 +451,7 @@ fn parse_spans(text: &str, base: Emphasis) -> Vec<Span> {
         if ch == '<'
             && let Some((url, end)) = parse_autolink(text, index)
         {
-            push_span(&mut spans, url.to_string(), Emphasis::Link);
+            push_linked(&mut spans, url.to_string(), Emphasis::Link, url);
             index = end;
             continue;
         }
@@ -466,9 +482,35 @@ fn push_span(spans: &mut Vec<Span>, text: impl Into<String>, emphasis: Emphasis)
         return;
     }
     match spans.last_mut() {
-        Some(last) if last.emphasis == emphasis => last.text.push_str(&text),
+        Some(last) if last.emphasis == emphasis && last.target.is_none() => {
+            last.text.push_str(&text)
+        }
         _ => spans.push(Span::styled(text, emphasis)),
     }
+}
+
+fn push_linked(spans: &mut Vec<Span>, text: impl Into<String>, emphasis: Emphasis, target: &str) {
+    let text = text.into();
+    if text.is_empty() {
+        return;
+    }
+    match spans.last_mut() {
+        Some(last) if last.emphasis == emphasis && last.target.as_deref() == Some(target) => {
+            last.text.push_str(&text);
+        }
+        _ => spans.push(Span::linked(text, emphasis, target)),
+    }
+}
+
+/// Parses `label` and marks every span as pointing at `target`.
+fn linked_spans(label: &str, base: Emphasis, target: &str) -> Vec<Span> {
+    parse_spans(label, base)
+        .into_iter()
+        .map(|mut span| {
+            span.target = Some(target.to_string());
+            span
+        })
+        .collect()
 }
 
 /// Parses a backtick code span. Returns the content and the index after it.
@@ -1306,7 +1348,11 @@ mod tests {
     fn raw(spans: Vec<(String, Emphasis)>) -> Vec<Span> {
         spans
             .into_iter()
-            .map(|(text, emphasis)| Span { text, emphasis })
+            .map(|(text, emphasis)| Span {
+                text,
+                emphasis,
+                target: None,
+            })
             .collect()
     }
 
@@ -1316,20 +1362,62 @@ mod tests {
             styles("[docs](https://example.test/a)"),
             vec![
                 ("docs".to_string(), Emphasis::None),
-                (" (https://example.test/a)".to_string(), Emphasis::Link),
+                (" ".to_string(), Emphasis::None),
+                ("(https://example.test/a)".to_string(), Emphasis::Link),
             ]
         );
         assert_eq!(
             styles("![diagram](https://example.test/d.png)"),
             vec![
                 ("[image] diagram".to_string(), Emphasis::None),
-                (" (https://example.test/d.png)".to_string(), Emphasis::Link),
+                (" ".to_string(), Emphasis::None),
+                ("(https://example.test/d.png)".to_string(), Emphasis::Link),
             ]
         );
         assert_eq!(
             styles("<https://example.test>"),
             vec![("https://example.test".to_string(), Emphasis::Link)]
         );
+    }
+
+    #[test]
+    fn links_carry_their_target_for_terminal_hyperlinks() {
+        let spans = parse_inline("see [docs](https://example.test/a) and <https://example.test/b>");
+        let targets: Vec<Option<&str>> = spans.iter().map(|span| span.target.as_deref()).collect();
+        assert_eq!(
+            targets,
+            vec![
+                None,
+                Some("https://example.test/a"),
+                None,
+                Some("https://example.test/a"),
+                None,
+                Some("https://example.test/b"),
+            ]
+        );
+        // The space between the label and the URL is not part of the link.
+        assert_eq!(spans[2].text, " ");
+        assert!(spans[3].text.starts_with('('), "{:?}", spans[3]);
+
+        let image = parse_inline("![d](https://example.test/d.png)");
+        let linked: Vec<&Span> = image.iter().filter(|span| span.target.is_some()).collect();
+        assert_eq!(linked.len(), 2);
+        assert!(
+            linked
+                .iter()
+                .all(|span| span.target.as_deref() == Some("https://example.test/d.png"))
+        );
+        assert!(
+            image
+                .iter()
+                .any(|span| span.text == " " && span.target.is_none())
+        );
+    }
+
+    #[test]
+    fn plain_text_never_carries_a_target() {
+        let spans = parse_inline("no links here, just **bold** and `code`");
+        assert!(spans.iter().all(|span| span.target.is_none()));
     }
 
     #[test]

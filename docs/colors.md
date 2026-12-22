@@ -134,6 +134,8 @@ after selection the theme *is* the `colors.toml` entries; there is no stacked
 runtime theme to debug. Invalid values warn and are ignored in `colors.toml`,
 while `/palette <name>` rejects a palette file before writing it.
 
+Links emit OSC 8 hyperlinks when colors are enabled, so `/colors off` prints plain text. The `link` entry colors the shown URL, not the label.
+
 Markdown inline emphasis layers SGR attributes on the surrounding palette entry:
 `**bold**` adds bold, `*italic*` adds italic, and `~~strike~~` adds strikethrough,
 while `` `code` `` uses the `code` entry and links use the `link` entry. Attributes

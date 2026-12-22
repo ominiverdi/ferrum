@@ -307,6 +307,9 @@ inline emphasis is styled: bold, italic, inline code, strikethrough, links,
 images, escapes, and HTML entities.
 Fenced code blocks, unmatched markers, invalid tables, and unknown
 constructs stay byte for byte, and the session keeps raw markdown.
+Links and images are emitted as OSC 8 terminal hyperlinks (label and shown
+URL), so they are clickable where OSC 8 is supported; disabling colors with
+\f[V]/colors off\f[R] prints plain text.
 Headings use the \f[V]heading\f[R] and \f[V]heading_marker\f[R] palette
 entries, inline code uses \f[V]code\f[R], quotes use \f[V]quote\f[R], and
 links use \f[V]link\f[R].

@@ -2489,6 +2489,52 @@ mod live_render_tests {
     }
 
     #[test]
+    fn markdown_links_emit_osc8_hyperlinks_when_color_is_on() {
+        let colors = ColorPalette::default();
+        let pieces = crate::markdown::format_text("see [docs](https://example.test/a)\n", 80);
+        let painted = paint_markdown_pieces(pieces, ColorMode::On, &colors);
+        assert!(
+            painted.contains("\u{1b}]8;;https://example.test/a\u{1b}\\"),
+            "{painted}"
+        );
+        assert!(painted.contains("\u{1b}]8;;\u{1b}\\"), "{painted}");
+
+        let pieces = crate::markdown::format_text("see [docs](https://example.test/a)\n", 80);
+        let plain = paint_markdown_pieces(pieces, ColorMode::Off, &colors);
+        assert_eq!(plain, "see docs (https://example.test/a)\n");
+    }
+
+    #[test]
+    fn streamed_markdown_links_emit_osc8_hyperlinks() {
+        let mut output = Vec::new();
+        let mut render =
+            LiveRenderState::new(ColorMode::On, ColorPalette::default(), MarkdownMode::Auto);
+        render
+            .render_event_to(
+                providers::StreamEvent::TextDelta("<https://example.test>\n".to_string()),
+                &mut output,
+            )
+            .unwrap();
+        render.finish_to(&mut output).unwrap();
+
+        let rendered = String::from_utf8(output).unwrap();
+        assert!(
+            rendered.contains("\u{1b}]8;;https://example.test\u{1b}\\"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn hyperlink_targets_are_sanitized() {
+        assert_eq!(
+            hyperlink("text", "https://example.test/a\u{1b}]8;;evil\u{7}"),
+            // The sanitizer drops the injected escape sequence and its payload.
+            "\u{1b}]8;;https://example.test/a\u{1b}\\text\u{1b}]8;;\u{1b}\\"
+        );
+        assert_eq!(hyperlink("text", "\u{7}"), "text");
+    }
+
+    #[test]
     fn streamed_markdown_headings_are_styled_as_they_arrive() {
         let mut output = Vec::new();
         let mut render =
@@ -2678,6 +2724,24 @@ fn span_token(emphasis: crate::markdown::Emphasis, base: ColorToken) -> ColorTok
     }
 }
 
+/// Wraps already-sanitized text in an OSC 8 hyperlink.
+fn hyperlink(text: &str, target: &str) -> String {
+    let target: String = terminal_text::sanitize(target)
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    if target.is_empty() {
+        return text.to_string();
+    }
+    format!("\u{1b}]8;;{target}\u{1b}\\{text}\u{1b}]8;;\u{1b}\\")
+}
+
+/// Clickable links need a terminal that understands OSC 8, so they follow the
+/// color mode: `/colors off` prints plain text.
+fn hyperlinks_enabled(color_mode: ColorMode) -> bool {
+    crate::ui_colors::color_enabled_for(color_mode, crate::ui_colors::OutputStream::Stdout)
+}
+
 fn paint_spans(
     spans: &[crate::markdown::Span],
     base: ColorToken,
@@ -2685,13 +2749,18 @@ fn paint_spans(
     colors: &ColorPalette,
 ) -> String {
     let mut output = String::new();
+    let linked = hyperlinks_enabled(color_mode);
     for span in spans {
-        output.push_str(&colors.paint_stdout_styled(
+        let painted = colors.paint_stdout_styled(
             span_token(span.emphasis, base),
             color_mode,
             emphasis_attributes(span.emphasis),
             &span.text,
-        ));
+        );
+        match &span.target {
+            Some(target) if linked => output.push_str(&hyperlink(&painted, target)),
+            _ => output.push_str(&painted),
+        }
     }
     output
 }
@@ -2760,6 +2829,7 @@ fn write_spans(
     color_mode: ColorMode,
     colors: &ColorPalette,
 ) -> Result<()> {
+    let linked = hyperlinks_enabled(color_mode);
     for span in spans {
         let attributes = emphasis_attributes(span.emphasis);
         let (prefix, suffix) = colors.prefix_suffix_styled_stdout(
@@ -2768,7 +2838,11 @@ fn write_spans(
             attributes,
         );
         let text = span.text.replace('\n', "\r\n");
-        write!(output, "{prefix}{text}{suffix}")?;
+        let rendered = format!("{prefix}{text}{suffix}");
+        match &span.target {
+            Some(target) if linked => write!(output, "{}", hyperlink(&rendered, target))?,
+            _ => write!(output, "{rendered}")?,
+        }
     }
     Ok(())
 }
