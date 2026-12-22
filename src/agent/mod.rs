@@ -17,7 +17,9 @@ use crate::{
     },
     context, login_setup, mcp,
     picker::{self, PickerItem},
-    providers, session, skills, terminal_text, tools as builtin_tools, ui_colors, usage,
+    providers, session, skills, terminal_text, tools as builtin_tools, ui_colors,
+    ui_colors::Attribute,
+    usage,
 };
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -2394,7 +2396,10 @@ impl LiveRenderState {
                 }
                 let pieces = match &mut self.tables {
                     Some(tables) => tables.push(&delta),
-                    None => vec![crate::markdown::Piece::Text(delta)],
+                    None => vec![crate::markdown::Piece::Line {
+                        kind: crate::markdown::LineKind::Assistant,
+                        spans: vec![crate::markdown::Span::plain(delta)],
+                    }],
                 };
                 if !pieces.is_empty() {
                     self.output_ended_with_newline = markdown_pieces_end_with_newline(&pieces);
@@ -2644,14 +2649,55 @@ fn heading_marker(level: usize) -> String {
     format!("{} ", "#".repeat(level))
 }
 
-/// Heading markers are printed dim; heading text uses the dedicated `heading`
-/// palette entry so it reads as a title and not as a separator.
-fn paint_heading_marker(level: usize, color_mode: ColorMode, colors: &ColorPalette) -> String {
-    colors.paint_stdout(ColorToken::HeadingMarker, color_mode, heading_marker(level))
+fn line_token(kind: crate::markdown::LineKind) -> ColorToken {
+    match kind {
+        crate::markdown::LineKind::Assistant => ColorToken::Assistant,
+        crate::markdown::LineKind::Quote => ColorToken::Quote,
+        crate::markdown::LineKind::Code => ColorToken::Code,
+        crate::markdown::LineKind::Rule => ColorToken::Hr,
+    }
 }
 
-/// Paints rendered markdown pieces: assistant text, and headings as a dim marker
-/// plus highlighted heading text.
+fn emphasis_attributes(emphasis: crate::markdown::Emphasis) -> &'static [Attribute] {
+    use crate::markdown::Emphasis;
+    match emphasis {
+        Emphasis::None | Emphasis::Code | Emphasis::Link => &[],
+        Emphasis::Bold => &[Attribute::Bold],
+        Emphasis::Italic => &[Attribute::Italic],
+        Emphasis::BoldItalic => &[Attribute::Bold, Attribute::Italic],
+        Emphasis::Strike => &[Attribute::Strike],
+    }
+}
+
+fn span_token(emphasis: crate::markdown::Emphasis, base: ColorToken) -> ColorToken {
+    use crate::markdown::Emphasis;
+    match emphasis {
+        Emphasis::Code => ColorToken::Code,
+        Emphasis::Link => ColorToken::Link,
+        _ => base,
+    }
+}
+
+fn paint_spans(
+    spans: &[crate::markdown::Span],
+    base: ColorToken,
+    color_mode: ColorMode,
+    colors: &ColorPalette,
+) -> String {
+    let mut output = String::new();
+    for span in spans {
+        output.push_str(&colors.paint_stdout_styled(
+            span_token(span.emphasis, base),
+            color_mode,
+            emphasis_attributes(span.emphasis),
+            &span.text,
+        ));
+    }
+    output
+}
+
+/// Paints rendered markdown pieces: headings as a dim marker plus heading spans,
+/// and body lines with their block token and inline emphasis.
 fn paint_markdown_pieces(
     pieces: Vec<crate::markdown::Piece>,
     color_mode: ColorMode,
@@ -2660,12 +2706,21 @@ fn paint_markdown_pieces(
     let mut output = String::new();
     for piece in pieces {
         match piece {
-            crate::markdown::Piece::Text(text) => {
-                output.push_str(&colors.paint_stdout(ColorToken::Assistant, color_mode, &text));
+            crate::markdown::Piece::Line { kind, spans } => {
+                output.push_str(&paint_spans(&spans, line_token(kind), color_mode, colors));
             }
-            crate::markdown::Piece::Heading { level, text } => {
-                output.push_str(&paint_heading_marker(level, color_mode, colors));
-                output.push_str(&colors.paint_stdout(ColorToken::Heading, color_mode, &text));
+            crate::markdown::Piece::Heading { level, spans } => {
+                output.push_str(&colors.paint_stdout(
+                    ColorToken::HeadingMarker,
+                    color_mode,
+                    heading_marker(level),
+                ));
+                output.push_str(&paint_spans(
+                    &spans,
+                    ColorToken::Heading,
+                    color_mode,
+                    colors,
+                ));
             }
         }
     }
@@ -2680,16 +2735,10 @@ fn write_markdown_pieces(
 ) -> Result<()> {
     for piece in pieces {
         match piece {
-            crate::markdown::Piece::Text(text) => {
-                write_raw_mode_text_styled(
-                    output,
-                    text,
-                    ColorToken::Assistant,
-                    color_mode,
-                    colors,
-                )?;
+            crate::markdown::Piece::Line { kind, spans } => {
+                write_spans(output, spans, line_token(*kind), color_mode, colors)?;
             }
-            crate::markdown::Piece::Heading { level, text } => {
+            crate::markdown::Piece::Heading { level, spans } => {
                 write_raw_mode_text_styled(
                     output,
                     &heading_marker(*level),
@@ -2697,19 +2746,37 @@ fn write_markdown_pieces(
                     color_mode,
                     colors,
                 )?;
-                write_raw_mode_text_styled(output, text, ColorToken::Heading, color_mode, colors)?;
+                write_spans(output, spans, ColorToken::Heading, color_mode, colors)?;
             }
         }
     }
     Ok(())
 }
 
-fn markdown_pieces_end_with_newline(pieces: &[crate::markdown::Piece]) -> bool {
-    match pieces.last() {
-        Some(crate::markdown::Piece::Text(text)) => text.ends_with('\n'),
-        Some(crate::markdown::Piece::Heading { text, .. }) => text.ends_with('\n'),
-        None => false,
+fn write_spans(
+    output: &mut impl Write,
+    spans: &[crate::markdown::Span],
+    base: ColorToken,
+    color_mode: ColorMode,
+    colors: &ColorPalette,
+) -> Result<()> {
+    for span in spans {
+        let attributes = emphasis_attributes(span.emphasis);
+        let (prefix, suffix) = colors.prefix_suffix_styled_stdout(
+            span_token(span.emphasis, base),
+            color_mode,
+            attributes,
+        );
+        let text = span.text.replace('\n', "\r\n");
+        write!(output, "{prefix}{text}{suffix}")?;
     }
+    Ok(())
+}
+
+fn markdown_pieces_end_with_newline(pieces: &[crate::markdown::Piece]) -> bool {
+    pieces
+        .last()
+        .is_some_and(|piece| piece.text().ends_with('\n'))
 }
 
 /// Terminal width used for markdown layout.

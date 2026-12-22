@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/kanagawa.json
 
 prompt = "bold #7E9CD8"
+link = "underline #7E9CD8"
 hr = "#9CABCA"
 assistant = "#DCD7BA"
 thinking = "#727169"
+quote = "#727169"
 heading_marker = "#727169"
 tool = "bold #957FB8"
 tool_output = "#727169"
 status = "#76946A"
+code = "#76946A"
 highlight = "#D27E99"
 heading = "bold #D27E99"
 success = "#98BB6C"

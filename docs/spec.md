@@ -81,7 +81,7 @@ Core loop:
 1. Build context from runtime system prompt, context files, skills summary, session history, current user message, and the active tool definitions.
 2. Send request to selected provider.
 3. Receive final assistant message.
-4. Display assistant text with ` thinking... response` blocks hidden and untrusted terminal control protocols removed while preserving raw session content. With `/markdown auto` in an interactive terminal, GFM pipe tables are reformatted to the terminal width and ATX headings are rendered with dimmed markers and highlighted text; the session keeps raw markdown, and print mode, piped output, and ACP stay verbatim.
+4. Display assistant text with ` thinking... response` blocks hidden and untrusted terminal control protocols removed while preserving raw session content. With `/markdown auto` in an interactive terminal, GFM pipe tables are reformatted to the terminal width, ATX headings render with dimmed markers and highlighted text, lists and quotes get terminal prefixes, thematic breaks become rule lines, and inline emphasis is styled; the session keeps raw markdown, and print mode, piped output, and ACP stay verbatim.
 5. If assistant requested tools:
    - render tool calls in readable multiline terminal format
    - execute tools in the core loop

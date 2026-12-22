@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/solarized.json
 
 prompt = "bold #268bd2"
+link = "underline #268bd2"
 hr = "#839496"
 assistant = "#839496"
 thinking = "#586e75"
+quote = "#586e75"
 heading_marker = "#586e75"
 tool = "bold #6c71c4"
 tool_output = "#586e75"
 status = "#cb4b16"
+code = "#cb4b16"
 highlight = "#2aa198"
 heading = "bold #2aa198"
 success = "#859900"

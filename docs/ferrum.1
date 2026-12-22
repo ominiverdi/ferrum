@@ -298,12 +298,18 @@ Open the safety-level picker, or set the level directly.
 Open the diff-mode picker, or set the mode directly.
 .TP
 \f[B]/markdown\f[R] [auto|off]
-Reformat GFM pipe tables to the terminal width and render ATX headings
-(\f[V]auto\f[R]) or print assistant text verbatim (\f[V]off\f[R], the
-default).
-Only tables and headings change; prose, code blocks, and other markdown
-punctuation are left alone, and the session keeps raw markdown.
-Heading text uses the \f[V]heading\f[R] palette entry (bold yellow by default) and the \f[V]#\f[R] markers use \f[V]heading_marker\f[R] (dim by default), so headings stand out from separators and thinking text.
+Render markdown for the terminal (\f[V]auto\f[R]) or print assistant text
+verbatim (\f[V]off\f[R], the default).
+GFM pipe tables are laid out to the terminal width, ATX headings keep
+dimmed \f[V]#\f[R] markers with highlighted text, unordered lists get
+bullets, block quotes get prefixes, thematic breaks become rule lines, and
+inline emphasis is styled: bold, italic, inline code, strikethrough, links,
+images, escapes, and HTML entities.
+Fenced code blocks, unmatched markers, invalid tables, and unknown
+constructs stay byte for byte, and the session keeps raw markdown.
+Headings use the \f[V]heading\f[R] and \f[V]heading_marker\f[R] palette
+entries, inline code uses \f[V]code\f[R], quotes use \f[V]quote\f[R], and
+links use \f[V]link\f[R].
 Print mode, piped output, and the ACP adapter stay verbatim.
 Tables that do not fit fall back to a vertical \f[V]- column: value\f[R]
 layout.

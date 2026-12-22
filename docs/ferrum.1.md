@@ -221,7 +221,7 @@ Common slash commands:
 : Open the diff-mode picker, or set the mode directly.
 
 **/markdown** [auto|off]
-: Reformat GFM pipe tables to the terminal width and render ATX headings (**auto**) or print assistant text verbatim (**off**, the default). Only tables and headings change; prose, code blocks, and other markdown punctuation stay unchanged, and the session keeps raw markdown. Heading text uses the **heading** palette entry (bold yellow by default) and the **#** markers use **heading_marker** (dim by default), so headings stand out from separators and thinking text. Print mode, piped output, and ACP stay verbatim. Tables that do not fit fall back to a vertical `- column: value` layout. The setting is saved for the current session and as the default for new sessions.
+: Render markdown for the terminal (**auto**) or print assistant text verbatim (**off**, the default). GFM pipe tables are laid out to the terminal width, ATX headings keep dimmed **#** markers with highlighted text, unordered lists get bullets, block quotes get **|** prefixes, thematic breaks become rule lines, and inline emphasis is styled: **bold**, *italic*, `code`, strikethrough, links, images, escapes, and HTML entities. Fenced code blocks, unmatched markers, invalid tables, and unknown constructs stay byte for byte, and the session keeps raw markdown. Headings use the **heading**/**heading_marker** palette entries, inline code uses **code**, quotes use **quote**, and links use **link**. Print mode, piped output, and ACP stay verbatim. Tables that do not fit fall back to a vertical `- column: value` layout. The setting is saved for the current session and as the default for new sessions.
 
 **/colors** [MODE]
 : Open the color-mode picker, or set the mode directly.

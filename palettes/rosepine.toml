@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/rosepine.json
 
 prompt = "bold #9ccfd8"
+link = "underline #9ccfd8"
 hr = "#908caa"
 assistant = "#e0def4"
 thinking = "#6e6a86"
+quote = "#6e6a86"
 heading_marker = "#6e6a86"
 tool = "bold #c4a7e7"
 tool_output = "#6e6a86"
 status = "#9ccfd8"
+code = "#9ccfd8"
 highlight = "#ebbcba"
 heading = "bold #ebbcba"
 success = "#31748f"

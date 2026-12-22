@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/nord.json
 
 prompt = "bold #88C0D0"
+link = "underline #88C0D0"
 hr = "#81A1C1"
 assistant = "#ECEFF4"
 thinking = "#8B95A7"
+quote = "#8B95A7"
 heading_marker = "#8B95A7"
 tool = "bold #81A1C1"
 tool_output = "#8B95A7"
 status = "#88C0D0"
+code = "#88C0D0"
 highlight = "#8FBCBB"
 heading = "bold #8FBCBB"
 success = "#A3BE8C"

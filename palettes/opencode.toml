@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/opencode.json
 
 prompt = "bold #fab283"
+link = "underline #fab283"
 hr = "#8e8e8e"
 assistant = "#eeeeee"
 thinking = "#808080"
+quote = "#808080"
 heading_marker = "#808080"
 tool = "bold #5c9cf5"
 tool_output = "#808080"
 status = "#56b6c2"
+code = "#56b6c2"
 highlight = "#9d7cd8"
 heading = "bold #9d7cd8"
 success = "#7fd88f"

@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/one-dark.json
 
 prompt = "bold #61afef"
+link = "underline #61afef"
 hr = "#828997"
 assistant = "#abb2bf"
 thinking = "#5c6370"
+quote = "#5c6370"
 heading_marker = "#5c6370"
 tool = "bold #c678dd"
 tool_output = "#5c6370"
 status = "#d19a66"
+code = "#d19a66"
 highlight = "#56b6c2"
 heading = "bold #56b6c2"
 success = "#98c379"

@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/flexoki.json
 
 prompt = "bold #DA702C"
+link = "underline #DA702C"
 hr = "#9F9D96"
 assistant = "#CECDC3"
 thinking = "#6F6E69"
+quote = "#6F6E69"
 heading_marker = "#6F6E69"
 tool = "bold #4385BE"
 tool_output = "#6F6E69"
 status = "#3AA99F"
+code = "#3AA99F"
 highlight = "#8B7EC8"
 heading = "bold #8B7EC8"
 success = "#879A39"

@@ -2,13 +2,16 @@
 # Source: /home/ominiverdi/tmp/opencode-fork/packages/tui/src/theme/assets/tokyonight.json
 
 prompt = "bold #82aaff"
+link = "underline #82aaff"
 hr = "#8992b1"
 assistant = "#c8d3f5"
 thinking = "#828bb8"
+quote = "#828bb8"
 heading_marker = "#828bb8"
 tool = "bold #c099ff"
 tool_output = "#828bb8"
 status = "#82aaff"
+code = "#82aaff"
 highlight = "#ff966c"
 heading = "bold #ff966c"
 success = "#c3e88d"

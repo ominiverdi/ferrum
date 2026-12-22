@@ -66,7 +66,7 @@ const PALETTE_FILES: &[(&str, &str)] = &[
 /// Palette keys introduced after the first seeded palettes shipped. Older files
 /// gain these keys at their built-in values; keys a user removed themselves are
 /// left alone because only this list is ever appended.
-const PALETTE_ADDED_KEYS: &[&str] = &["heading", "heading_marker"];
+const PALETTE_ADDED_KEYS: &[&str] = &["heading", "heading_marker", "code", "quote", "link"];
 
 pub fn seed_palettes(config_dir: &Path) {
     let palette_dir = config_dir.join("color-palettes");
@@ -140,6 +140,9 @@ pub enum ColorToken {
     Thinking,
     Heading,
     HeadingMarker,
+    Code,
+    Quote,
+    Link,
     Tool,
     ToolOutput,
     Status,
@@ -161,6 +164,9 @@ pub struct ColorPalette {
     pub thinking: String,
     pub heading: String,
     pub heading_marker: String,
+    pub code: String,
+    pub quote: String,
+    pub link: String,
     pub tool: String,
     pub tool_output: String,
     pub status: String,
@@ -183,6 +189,9 @@ impl Default for ColorPalette {
             thinking: "dim".to_string(),
             heading: "bold magenta".to_string(),
             heading_marker: "dim".to_string(),
+            code: "cyan".to_string(),
+            quote: "dim".to_string(),
+            link: "underline cyan".to_string(),
             tool: "cyan".to_string(),
             tool_output: "dim".to_string(),
             status: "dim".to_string(),
@@ -274,6 +283,9 @@ impl ColorPalette {
                 "thinking" | "thinking_text" => palette.thinking = value,
                 "heading" | "header" => palette.heading = value,
                 "heading_marker" | "header_marker" => palette.heading_marker = value,
+                "code" | "code_text" => palette.code = value,
+                "quote" | "blockquote" => palette.quote = value,
+                "link" | "url" => palette.link = value,
                 "tool" | "tool_title" => palette.tool = value,
                 "tool_output" | "result" => palette.tool_output = value,
                 "status" | "notice" => palette.status = value,
@@ -295,6 +307,81 @@ impl ColorPalette {
             }
         }
         Ok(palette)
+    }
+
+    /// Extra SGR attributes layered on top of a palette entry.
+    pub fn paint_styled(
+        &self,
+        token: ColorToken,
+        mode: ColorMode,
+        attributes: &[Attribute],
+        text: impl AsRef<str>,
+    ) -> String {
+        self.paint_styled_for(token, mode, OutputStream::Stderr, attributes, text)
+    }
+
+    pub fn paint_styled_stdout(
+        &self,
+        token: ColorToken,
+        mode: ColorMode,
+        attributes: &[Attribute],
+        text: impl AsRef<str>,
+    ) -> String {
+        self.paint_styled_for(token, mode, OutputStream::Stdout, attributes, text)
+    }
+
+    pub fn prefix_suffix_styled_stdout(
+        &self,
+        token: ColorToken,
+        mode: ColorMode,
+        attributes: &[Attribute],
+    ) -> (String, &'static str) {
+        if !color_enabled_for(mode, OutputStream::Stdout) {
+            return (String::new(), "");
+        }
+        let Some(style) = self.style(token, attributes) else {
+            return (String::new(), "");
+        };
+        style.prefix_suffix()
+    }
+
+    pub fn paint_stdout_styled(
+        &self,
+        token: ColorToken,
+        mode: ColorMode,
+        attributes: &[Attribute],
+        text: impl AsRef<str>,
+    ) -> String {
+        self.paint_styled_for(token, mode, OutputStream::Stdout, attributes, text)
+    }
+
+    fn paint_styled_for(
+        &self,
+        token: ColorToken,
+        mode: ColorMode,
+        stream: OutputStream,
+        attributes: &[Attribute],
+        text: impl AsRef<str>,
+    ) -> String {
+        let text = terminal_text::sanitize(text.as_ref());
+        if !color_enabled_for(mode, stream) {
+            return text;
+        }
+        let Some(style) = self.style(token, attributes) else {
+            return text;
+        };
+        style.paint(&text)
+    }
+
+    fn style(&self, token: ColorToken, attributes: &[Attribute]) -> Option<AnsiStyle> {
+        let mut style = AnsiStyle::parse(self.spec(token))?;
+        for attribute in attributes {
+            let code = attribute.code().to_string();
+            if !style.codes.contains(&code) {
+                style.codes.push(code);
+            }
+        }
+        Some(style)
     }
 
     pub fn paint(&self, token: ColorToken, mode: ColorMode, text: impl AsRef<str>) -> String {
@@ -358,6 +445,9 @@ impl ColorPalette {
             ColorToken::Thinking => &self.thinking,
             ColorToken::Heading => &self.heading,
             ColorToken::HeadingMarker => &self.heading_marker,
+            ColorToken::Code => &self.code,
+            ColorToken::Quote => &self.quote,
+            ColorToken::Link => &self.link,
             ColorToken::Tool => &self.tool,
             ColorToken::ToolOutput => &self.tool_output,
             ColorToken::Status => &self.status,
@@ -395,7 +485,24 @@ fn color_enabled_for_terminal(mode: ColorMode, is_terminal: bool) -> bool {
     }
 }
 
-#[derive(Debug, Clone)]
+/// SGR attributes layered on a palette entry by inline markdown styling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attribute {
+    Bold,
+    Italic,
+    Strike,
+}
+
+impl Attribute {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Bold => "1",
+            Self::Italic => "3",
+            Self::Strike => "9",
+        }
+    }
+}
+
 struct AnsiStyle {
     codes: Vec<String>,
 }
@@ -433,6 +540,9 @@ impl AnsiStyle {
                 "dim" => codes.push("2".to_string()),
                 "italic" => codes.push("3".to_string()),
                 "underline" => codes.push("4".to_string()),
+                "strikethrough" | "strike" | "crossed-out" | "crossedout" => {
+                    codes.push("9".to_string())
+                }
                 "bright" if index + 1 < parts.len() => {
                     codes.push(named_color_code(parts[index + 1], true)?.to_string());
                     index += 1;
@@ -871,10 +981,15 @@ mod tests {
         for (name, content) in PALETTE_FILES {
             let raw = toml::from_str(content).unwrap();
             let palette = ColorPalette::from_raw_entries(raw, true).unwrap();
-            assert!(
-                !palette.heading.trim().is_empty() && !palette.heading_marker.trim().is_empty(),
-                "{name}: missing heading tokens"
-            );
+            for (key, value) in [
+                ("heading", &palette.heading),
+                ("heading_marker", &palette.heading_marker),
+                ("code", &palette.code),
+                ("quote", &palette.quote),
+                ("link", &palette.link),
+            ] {
+                assert!(!value.trim().is_empty(), "{name}: missing {key}");
+            }
             assert_ne!(palette.heading, palette.hr, "{name}: heading matches hr");
             let heading_style = AnsiStyle::parse(&palette.heading).unwrap();
             assert!(
@@ -930,6 +1045,12 @@ mod tests {
         assert!(updated.contains("heading = \"bold #a6e22e\""), "{updated}");
         assert!(
             updated.contains("heading_marker = \"#75715e\""),
+            "{updated}"
+        );
+        assert!(updated.contains("code = \"#fd971f\""), "{updated}");
+        assert!(updated.contains("quote = \"#75715e\""), "{updated}");
+        assert!(
+            updated.contains("link = \"underline #66d9ef\""),
             "{updated}"
         );
         let palette = ColorPalette::load_palette_file(&path).unwrap();

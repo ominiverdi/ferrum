@@ -63,6 +63,9 @@ assistant = "Grey100"
 thinking = "Orange3"
 heading = "bold Gold1"
 heading_marker = "dim"
+code = "LightSkyBlue3"
+quote = "Grey50"
+link = "underline DeepSkyBlue1"
 tool = "bold LightSkyBlue3"
 tool_output = "SkyBlue1"
 status = "RoyalBlue1"
@@ -131,6 +134,11 @@ after selection the theme *is* the `colors.toml` entries; there is no stacked
 runtime theme to debug. Invalid values warn and are ignored in `colors.toml`,
 while `/palette <name>` rejects a palette file before writing it.
 
+Markdown inline emphasis layers SGR attributes on the surrounding palette entry:
+`**bold**` adds bold, `*italic*` adds italic, and `~~strike~~` adds strikethrough,
+while `` `code` `` uses the `code` entry and links use the `link` entry. Attributes
+are not separate palette keys, so a theme only chooses the color.
+
 The built-in default for `heading` is `bold magenta`, a hue the default palette
 does not otherwise use, so a partial or third-party palette never silently
 inherits a color that clashes with warnings or separators. Every shipped
@@ -146,6 +154,9 @@ assistant    assistant response text
 thinking     provider-supplied thinking/reasoning text
 heading      markdown heading text (/markdown auto)
 heading_marker  markdown heading markers, the # characters (/markdown auto)
+code         inline code spans and fenced code blocks (/markdown auto)
+quote        block quote lines (/markdown auto)
+link         link and image URLs (/markdown auto)
 tool         tool call headers
 tool_output  displayed tool output previews
 status       status notices
@@ -166,6 +177,9 @@ Aliases:
 separator -> hr
 header -> heading
 header_marker -> heading_marker
+code_text -> code
+blockquote -> quote
+url -> link
 rule      -> hr
 ```
 
