@@ -46,9 +46,9 @@ case "$(uname -m)" in
   aarch64|arm64) target=aarch64-unknown-linux-gnu ;;
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
-archive="ferrum-v0.7.15-${target}.tar.gz"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${archive}"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${archive}.sha256"
+archive="ferrum-v0.7.16-${target}.tar.gz"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${archive}"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${archive}.sha256"
 sha256sum -c "${archive}.sha256"
 tar xzf "$archive"
 sudo install -Dm755 "${archive%.tar.gz}/ferrum" /usr/local/bin/ferrum

@@ -41,7 +41,7 @@ Do not commit generated or local files:
 `release-version.txt` is the single source of truth for published install examples. Set the Cargo package version, update `Cargo.lock`, then synchronize every install surface:
 
 ```bash
-scripts/sync-release-version.sh v0.7.15
+scripts/sync-release-version.sh v0.7.16
 scripts/check-release-docs.sh
 ```
 
@@ -52,7 +52,7 @@ The tag, `Cargo.toml`, generated binary, and `release-version.txt` must match ex
 Create the annotated tag locally. Do not push it until the complete package set and clean-image tests pass:
 
 ```bash
-version=v0.7.15
+version=v0.7.16
 notes=/tmp/ferrum-${version}-notes.md
 
 git tag -a "$version" -F "$notes"
@@ -68,12 +68,12 @@ Build both supported Linux architectures from the same committed, tagged source.
 # Native x86_64 host
 FERRUM_REPRODUCIBILITY_CHECK=1 \
 FERRUM_PACKAGE_DIST_DIR=dist-x86_64 \
-scripts/package-linux.sh v0.7.15
+scripts/package-linux.sh v0.7.16
 
 # Native AArch64 host
 FERRUM_REPRODUCIBILITY_CHECK=1 \
 FERRUM_PACKAGE_DIST_DIR=dist-aarch64 \
-scripts/package-linux.sh v0.7.15
+scripts/package-linux.sh v0.7.16
 ```
 
 Copy both architecture directories to the release machine, then assemble the upload directory:
@@ -94,18 +94,18 @@ The multi-architecture builder is pinned to Rust 1.90.0 on Debian 12. GNU tarbal
 The combined `dist/` directory contains 12 files:
 
 ```text
-ferrum-v0.7.15-x86_64-unknown-linux-gnu.tar.gz
-ferrum-v0.7.15-x86_64-unknown-linux-gnu.tar.gz.sha256
-ferrum_0.7.15_amd64.deb
-ferrum_0.7.15_amd64.deb.sha256
-ferrum-0.7.15-1.x86_64.rpm
-ferrum-0.7.15-1.x86_64.rpm.sha256
-ferrum-v0.7.15-aarch64-unknown-linux-gnu.tar.gz
-ferrum-v0.7.15-aarch64-unknown-linux-gnu.tar.gz.sha256
-ferrum_0.7.15_arm64.deb
-ferrum_0.7.15_arm64.deb.sha256
-ferrum-0.7.15-1.aarch64.rpm
-ferrum-0.7.15-1.aarch64.rpm.sha256
+ferrum-v0.7.16-x86_64-unknown-linux-gnu.tar.gz
+ferrum-v0.7.16-x86_64-unknown-linux-gnu.tar.gz.sha256
+ferrum_0.7.16_amd64.deb
+ferrum_0.7.16_amd64.deb.sha256
+ferrum-0.7.16-1.x86_64.rpm
+ferrum-0.7.16-1.x86_64.rpm.sha256
+ferrum-v0.7.16-aarch64-unknown-linux-gnu.tar.gz
+ferrum-v0.7.16-aarch64-unknown-linux-gnu.tar.gz.sha256
+ferrum_0.7.16_arm64.deb
+ferrum_0.7.16_arm64.deb.sha256
+ferrum-0.7.16-1.aarch64.rpm
+ferrum-0.7.16-1.aarch64.rpm.sha256
 ```
 
 The tarball includes:
@@ -135,12 +135,12 @@ Verify all local packages:
 
 ```bash
 cd dist
-sha256sum -c ferrum-v0.7.15-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c ferrum_0.7.15_amd64.deb.sha256
-sha256sum -c ferrum-0.7.15-1.x86_64.rpm.sha256
-sha256sum -c ferrum-v0.7.15-aarch64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c ferrum_0.7.15_arm64.deb.sha256
-sha256sum -c ferrum-0.7.15-1.aarch64.rpm.sha256
+sha256sum -c ferrum-v0.7.16-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c ferrum_0.7.16_amd64.deb.sha256
+sha256sum -c ferrum-0.7.16-1.x86_64.rpm.sha256
+sha256sum -c ferrum-v0.7.16-aarch64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c ferrum_0.7.16_arm64.deb.sha256
+sha256sum -c ferrum-0.7.16-1.aarch64.rpm.sha256
 ```
 
 Before publishing, install each architecture's packages on a matching native host using the pinned multi-architecture clean images. Set `asset_dir` to `dist-x86_64` on x86_64 and `dist-aarch64` on AArch64:
@@ -174,7 +174,7 @@ git push origin main "$version"
 Create the Codeberg release with `tea` after pushing the tag:
 
 ```bash
-version=v0.7.15
+version=v0.7.16
 tea releases create \
   --tag "$version" \
   --target main \
@@ -187,7 +187,7 @@ tea releases create \
 Upload release assets:
 
 ```bash
-version=v0.7.15
+version=v0.7.16
 tea releases assets create "$version" \
   dist/* \
   --repo ominiverdi/ferrum \
@@ -199,7 +199,7 @@ If the release already exists, upload only missing assets.
 Verify Codeberg assets:
 
 ```bash
-version=v0.7.15
+version=v0.7.16
 plain_version=${version#v}
 rm -rf /tmp/ferrum-codeberg-release-check
 mkdir -p /tmp/ferrum-codeberg-release-check
@@ -267,9 +267,9 @@ case "$(uname -m)" in
   aarch64|arm64) target=aarch64-unknown-linux-gnu ;;
   *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
-archive="ferrum-v0.7.15-${target}.tar.gz"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${archive}"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${archive}.sha256"
+archive="ferrum-v0.7.16-${target}.tar.gz"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${archive}"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${archive}.sha256"
 sha256sum -c "${archive}.sha256"
 tar xzf "$archive"
 sudo install -Dm755 "${archive%.tar.gz}/ferrum" /usr/local/bin/ferrum
@@ -286,8 +286,8 @@ case "$(dpkg --print-architecture)" in
   amd64|arm64) deb_arch="$(dpkg --print-architecture)" ;;
   *) echo "unsupported architecture" >&2; exit 1 ;;
 esac
-package="ferrum_0.7.15_${deb_arch}.deb"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${package}"
+package="ferrum_0.7.16_${deb_arch}.deb"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${package}"
 sudo apt install "./${package}"
 ferrum --help
 ```
@@ -299,8 +299,8 @@ case "$(uname -m)" in
   x86_64|aarch64) rpm_arch="$(uname -m)" ;;
   *) echo "unsupported architecture" >&2; exit 1 ;;
 esac
-package="ferrum-0.7.15-1.${rpm_arch}.rpm"
-curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.15/${package}"
+package="ferrum-0.7.16-1.${rpm_arch}.rpm"
+curl -LO "https://codeberg.org/ominiverdi/ferrum/releases/download/v0.7.16/${package}"
 sudo dnf install "./${package}"
 ferrum --help
 ```
