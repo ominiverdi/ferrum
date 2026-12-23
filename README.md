@@ -143,6 +143,18 @@ ferrum --session port-audit --tools bash -p "compare current open ports with pri
 
 `--session NAME -p ...` creates `NAME.jsonl` on first use and resumes it on later runs. In interactive mode, `--session REF` opens an existing session by JSONL path or id prefix. See [`docs/sessions.md`](docs/sessions.md).
 
+## Terminal completion title
+
+Interactive Ferrum displays `Ferrum: <title>` as the terminal title. On direct GNOME Terminal/VTE sessions:
+
+- If the tab is focused when a turn finishes, the title remains unmarked.
+- If the turn finishes while the tab is unfocused, the title becomes `* Ferrum: <title>`.
+- Focusing the tab clears the `*` and restores the prompt.
+
+This applies to successful turns, handled errors, cancellation, skills, and model-bound `!` commands. The marker is interactive-only, display-only, and is never saved in session metadata.
+
+Other terminals and tmux/screen sessions retain the previous behavior: the star appears after each handled turn and clears when the next request starts. Set `FERRUM_TERMINAL_FOCUS=0` to force that behavior or `FERRUM_TERMINAL_FOCUS=1` to opt in explicitly. The terminal must support DEC 1004 focus reporting.
+
 ## Minimal config
 
 Ferrum reads user configuration from `~/.config/ferrum/config.toml`. This is an example starting point; adjust the provider, model, and context budget for your account and backend. A project may add a restrictive `.ferrum/config.toml` for tool, root, skill, MCP, safety, and turn-limit policy; it cannot change providers or authentication. See [`docs/config.md`](docs/config.md).

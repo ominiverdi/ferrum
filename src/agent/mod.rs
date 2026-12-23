@@ -58,7 +58,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -1099,6 +1099,7 @@ pub async fn run_interactive(
     }
     println!("Ferrum interactive. /help for commands.");
     print_current_session_context(&state, show_resume_tail)?;
+    let _terminal_attention_guard = TerminalAttentionSessionGuard::new();
 
     let mut rl = Editor::<FerrumLineHelper, DefaultHistory>::new()?;
     rl.set_helper(Some(FerrumLineHelper::new(&state.skills, config)));
@@ -1135,13 +1136,19 @@ pub async fn run_interactive(
         let prompt = state
             .colors
             .paint_stdout(ColorToken::Prompt, state.color_mode, "ferrum> ");
-        let pending_input = take_pending_terminal_input();
-        let mut draft = initial_draft.take().unwrap_or_default();
-        draft.left.push_str(&pending_input);
-        let readline = if draft.left.is_empty() && draft.right.is_empty() {
-            rl.readline(&prompt)
-        } else {
-            rl.readline_with_initial(&prompt, (&draft.left, &draft.right))
+        let readline = match wait_for_terminal_attention() {
+            TerminalAttentionWait::Ready => {
+                let pending_input = take_pending_terminal_input();
+                let mut draft = initial_draft.take().unwrap_or_default();
+                draft.left.push_str(&pending_input);
+                if draft.left.is_empty() && draft.right.is_empty() {
+                    rl.readline(&prompt)
+                } else {
+                    rl.readline_with_initial(&prompt, (&draft.left, &draft.right))
+                }
+            }
+            TerminalAttentionWait::Interrupted => Err(ReadlineError::Interrupted),
+            TerminalAttentionWait::Eof => Err(ReadlineError::Eof),
         };
         match readline {
             Ok(line) => {
@@ -2126,6 +2133,152 @@ fn projected_request_tokens(
     usage_projection.map_or(local_estimate, |tokens| tokens.max(local_estimate))
 }
 
+#[derive(Debug)]
+struct TerminalAttentionState {
+    title: String,
+    focus_reporting: bool,
+    focused: bool,
+    starred: bool,
+}
+
+impl TerminalAttentionState {
+    const fn new() -> Self {
+        Self {
+            title: String::new(),
+            focus_reporting: false,
+            focused: true,
+            starred: false,
+        }
+    }
+
+    fn configure(&mut self, focus_reporting: bool) {
+        self.focus_reporting = focus_reporting;
+        self.focused = true;
+        self.starred = false;
+    }
+
+    fn reset_title(&mut self, title: &str) {
+        self.title = title.to_string();
+        self.starred = false;
+    }
+
+    fn begin_turn(&mut self, title: &str) {
+        self.reset_title(title);
+        // Submitting interactive input proves that this terminal was focused.
+        self.focused = true;
+    }
+
+    fn finish_turn(&mut self, title: &str) -> bool {
+        self.title = title.to_string();
+        // Without focus reporting, retain the original completion notification.
+        self.starred = !self.focus_reporting || !self.focused;
+        self.starred
+    }
+
+    fn set_focused(&mut self, focused: bool) -> Option<String> {
+        self.focused = focused;
+        if focused && self.focus_reporting && self.starred {
+            self.starred = false;
+            return Some(self.title.clone());
+        }
+        None
+    }
+}
+
+static TERMINAL_ATTENTION: Mutex<TerminalAttentionState> =
+    Mutex::new(TerminalAttentionState::new());
+static TERMINAL_FOCUS_REPORTING_USERS: AtomicUsize = AtomicUsize::new(0);
+static TERMINAL_FOCUS_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
+
+fn lock_terminal_attention() -> std::sync::MutexGuard<'static, TerminalAttentionState> {
+    TERMINAL_ATTENTION
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn parse_terminal_focus_override(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn terminal_focus_reporting_supported() -> bool {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return false;
+    }
+    if let Some(enabled) = std::env::var("FERRUM_TERMINAL_FOCUS")
+        .ok()
+        .and_then(|value| parse_terminal_focus_override(&value))
+    {
+        return enabled;
+    }
+    if std::env::var_os("TMUX").is_some() {
+        return false;
+    }
+    let term = std::env::var("TERM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if term.starts_with("tmux") || term.starts_with("screen") {
+        return false;
+    }
+    // Opt in only for direct VTE sessions. Other terminals and multiplexers retain
+    // legacy behavior unless FERRUM_TERMINAL_FOCUS=1 explicitly overrides this.
+    std::env::var_os("VTE_VERSION").is_some() || std::env::var_os("GNOME_TERMINAL_SCREEN").is_some()
+}
+
+struct TerminalAttentionSessionGuard;
+
+impl TerminalAttentionSessionGuard {
+    fn new() -> Self {
+        lock_terminal_attention().configure(terminal_focus_reporting_supported());
+        Self
+    }
+}
+
+impl Drop for TerminalAttentionSessionGuard {
+    fn drop(&mut self) {
+        let title = {
+            let mut attention = lock_terminal_attention();
+            attention.configure(false);
+            attention.title.clone()
+        };
+        if TERMINAL_FOCUS_REPORTING_ENABLED.swap(false, Ordering::AcqRel) {
+            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_DISABLE);
+        }
+        let _ = set_terminal_title(&title, false);
+    }
+}
+
+fn reset_terminal_attention_title(title: &str) {
+    lock_terminal_attention().reset_title(title);
+}
+
+fn begin_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut bool) {
+    if !interactive {
+        return;
+    }
+    if *turn_active {
+        // A model-bound ! command joins its already-open turn without resetting focus.
+        lock_terminal_attention().reset_title(title);
+        return;
+    }
+    lock_terminal_attention().begin_turn(title);
+    *turn_active = true;
+    update_turn_terminal_title(true, title, false);
+}
+
+fn finish_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut bool) {
+    if !interactive {
+        return;
+    }
+    drain_terminal_focus_events();
+    let starred = lock_terminal_attention().finish_turn(title);
+    *turn_active = false;
+    update_turn_terminal_title(true, title, starred);
+}
+
 static PENDING_TERMINAL_INPUT: Mutex<String> = Mutex::new(String::new());
 
 fn take_pending_terminal_input() -> String {
@@ -2158,6 +2311,127 @@ fn preserve_terminal_event(event: Event) {
     }
 }
 
+const TERMINAL_FOCUS_REPORTING_ENABLE: &str = "\x1b[?1004h";
+const TERMINAL_FOCUS_REPORTING_DISABLE: &str = "\x1b[?1004l";
+
+struct TerminalFocusReportingGuard {
+    active: bool,
+}
+
+impl TerminalFocusReportingGuard {
+    fn acquire() -> Self {
+        if !lock_terminal_attention().focus_reporting || !io::stdin().is_terminal() {
+            return Self { active: false };
+        }
+        let previous = TERMINAL_FOCUS_REPORTING_USERS.fetch_add(1, Ordering::AcqRel);
+        if previous == 0 {
+            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_ENABLE);
+            TERMINAL_FOCUS_REPORTING_ENABLED.store(true, Ordering::Release);
+        }
+        Self { active: true }
+    }
+}
+
+impl Drop for TerminalFocusReportingGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        if TERMINAL_FOCUS_REPORTING_USERS.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_DISABLE);
+            TERMINAL_FOCUS_REPORTING_ENABLED.store(false, Ordering::Release);
+        }
+    }
+}
+
+fn handle_terminal_focus_event(focused: bool) {
+    let cleared_title = lock_terminal_attention().set_focused(focused);
+    if let Some(title) = cleared_title {
+        update_turn_terminal_title(true, &title, false);
+    }
+}
+
+fn drain_terminal_focus_events() {
+    if !lock_terminal_attention().focus_reporting || !io::stdin().is_terminal() {
+        return;
+    }
+    while event::poll(Duration::ZERO).unwrap_or(false) {
+        match event::read() {
+            Ok(Event::FocusGained) => handle_terminal_focus_event(true),
+            Ok(Event::FocusLost) => handle_terminal_focus_event(false),
+            Ok(event) => preserve_terminal_event(event),
+            Err(_) => break,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TerminalAttentionWait {
+    Ready,
+    Interrupted,
+    Eof,
+}
+
+fn wait_for_terminal_attention() -> TerminalAttentionWait {
+    let (starred, focus_reporting, focused) = {
+        let attention = lock_terminal_attention();
+        (
+            attention.starred,
+            attention.focus_reporting,
+            attention.focused,
+        )
+    };
+    if !starred || !focus_reporting {
+        return TerminalAttentionWait::Ready;
+    }
+    if focused {
+        handle_terminal_focus_event(true);
+        return TerminalAttentionWait::Ready;
+    }
+    if !io::stdin().is_terminal() || terminal::enable_raw_mode().is_err() {
+        return TerminalAttentionWait::Ready;
+    }
+    crate::terminal_mode::keep_newline_translation();
+    let _focus_reporting = TerminalFocusReportingGuard::acquire();
+    let outcome = loop {
+        match event::read() {
+            Ok(Event::FocusGained) => {
+                handle_terminal_focus_event(true);
+                break TerminalAttentionWait::Ready;
+            }
+            Ok(Event::FocusLost) => handle_terminal_focus_event(false),
+            Ok(Event::Key(key))
+                if key.code == KeyCode::Char('c')
+                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                handle_terminal_focus_event(true);
+                break TerminalAttentionWait::Interrupted;
+            }
+            Ok(Event::Key(key))
+                if key.code == KeyCode::Char('d')
+                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                handle_terminal_focus_event(true);
+                break TerminalAttentionWait::Eof;
+            }
+            Ok(event @ (Event::Key(_) | Event::Paste(_))) => {
+                // Input also proves focus. Preserve it for the prompt we are about to open.
+                preserve_terminal_event(event);
+                handle_terminal_focus_event(true);
+                break TerminalAttentionWait::Ready;
+            }
+            Ok(Event::Mouse(_)) => {
+                handle_terminal_focus_event(true);
+                break TerminalAttentionWait::Ready;
+            }
+            Ok(_) => {}
+            Err(_) => break TerminalAttentionWait::Ready,
+        }
+    };
+    let _ = terminal::disable_raw_mode();
+    outcome
+}
+
 struct ActiveTurnAbort {
     aborted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -2181,11 +2455,14 @@ impl ActiveTurnAbort {
         let watcher_aborted = Arc::clone(&aborted);
         let watcher_stop = Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
+            let _focus_reporting = TerminalFocusReportingGuard::acquire();
             let _ = terminal::enable_raw_mode();
             crate::terminal_mode::keep_newline_translation();
             while !watcher_stop.load(Ordering::Relaxed) {
                 if event::poll(Duration::from_millis(50)).unwrap_or(false) {
                     match event::read() {
+                        Ok(Event::FocusGained) => handle_terminal_focus_event(true),
+                        Ok(Event::FocusLost) => handle_terminal_focus_event(false),
                         Ok(Event::Key(key))
                             if key.code == KeyCode::Esc
                                 || key.code == KeyCode::Char('c')
@@ -3236,6 +3513,8 @@ fn readable_roots_with_skills(
 
 pub(crate) struct AgentSession {
     session: session::JsonlSession,
+    terminal_title: String,
+    terminal_turn_active: bool,
     messages: Vec<messages::Message>,
     skills: Vec<skills::Skill>,
     cwd: std::path::PathBuf,
@@ -3320,6 +3599,8 @@ impl AgentSession {
         let cache_diagnostic_scope = cache_diagnostic_scope(session.path());
         Ok(Self {
             session,
+            terminal_title: "(empty session)".to_string(),
+            terminal_turn_active: false,
             messages,
             skills,
             cwd,
@@ -3471,6 +3752,10 @@ impl AgentSession {
         }
         let session = session::JsonlSession::open(path.clone())?;
         let info = session::jsonl::session_info(&path)?;
+        let terminal_title = info
+            .as_ref()
+            .map(|info| info.title.clone())
+            .unwrap_or_else(|| "(empty session)".to_string());
         let perf_enabled = info
             .as_ref()
             .and_then(|info| info.perf_enabled)
@@ -3505,6 +3790,8 @@ impl AgentSession {
         let cache_diagnostic_scope = cache_diagnostic_scope(session.path());
         Ok(Self {
             session,
+            terminal_title,
+            terminal_turn_active: false,
             messages,
             skills,
             cwd,
@@ -3535,7 +3822,18 @@ impl AgentSession {
         Ok(())
     }
 
+    fn begin_terminal_title_turn(&mut self, interactive: bool) {
+        let title = self.terminal_title.clone();
+        begin_turn_terminal_title(interactive, &title, &mut self.terminal_turn_active);
+    }
+
+    fn finish_terminal_title_turn(&mut self, interactive: bool) {
+        let title = self.terminal_title.clone();
+        finish_turn_terminal_title(interactive, &title, &mut self.terminal_turn_active);
+    }
+
     async fn run_turn(&mut self, prompt: String, config: &Config, interactive: bool) -> Result<()> {
+        self.begin_terminal_title_turn(interactive);
         let mut options = TurnOptions::terminal(interactive);
         if self.perf_enabled {
             options.stream_responses = true;
@@ -3547,9 +3845,11 @@ impl AgentSession {
             self.diff_mode,
             self.markdown,
         );
-        let outcome = self
+        let result = self
             .run_turn_with_events(prompt, config, options, &mut sink)
-            .await?;
+            .await;
+        self.finish_terminal_title_turn(interactive);
+        let outcome = result?;
         if self.perf_enabled
             && matches!(outcome, TurnOutcome::Completed)
             && let Some(performance) = &self.last_performance
@@ -5088,7 +5388,9 @@ impl AgentSession {
             anyhow::bail!("session title must not be empty");
         }
         self.session.append_title(title)?;
-        set_terminal_title(title)
+        self.terminal_title = title.to_string();
+        reset_terminal_attention_title(title);
+        set_terminal_title(title, false)
     }
 
     fn visible_sessions(
@@ -5164,6 +5466,7 @@ impl AgentSession {
         }
         if let Some(title) = title.map(str::trim).filter(|title| !title.is_empty()) {
             next.session.append_title(title)?;
+            next.terminal_title = title.to_string();
         }
         self.checkpoint_session()?;
         println!("started new session {}", next.session.path().display());
@@ -5973,17 +6276,60 @@ fn print_session_title(title: &str, color_mode: ColorMode, colors: &ColorPalette
     render_hr(color_mode, colors);
 }
 
-fn set_terminal_title(title: &str) -> Result<()> {
+fn terminal_title_sequence(title: &str, finished: bool) -> String {
     let title = terminal_text::sanitize_title(title);
-    print!("\x1b]0;Ferrum: {title}\x07");
+    let marker = if finished { "* " } else { "" };
+    format!("\x1b]0;{marker}Ferrum: {title}\x07")
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static TERMINAL_TITLE_SEQUENCES: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn emit_terminal_title(sequence: &str) -> Result<()> {
+    TERMINAL_TITLE_SEQUENCES.with(|sequences| {
+        sequences.borrow_mut().push(sequence.to_string());
+    });
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn emit_terminal_title(sequence: &str) -> Result<()> {
+    print!("{sequence}");
     io::stdout().flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+fn emit_terminal_control(_sequence: &str) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn emit_terminal_control(sequence: &str) -> Result<()> {
+    print!("{sequence}");
+    io::stdout().flush()?;
+    Ok(())
+}
+
+fn set_terminal_title(title: &str, finished: bool) -> Result<()> {
+    emit_terminal_title(&terminal_title_sequence(title, finished))
+}
+
+fn update_turn_terminal_title(interactive: bool, title: &str, finished: bool) {
+    if interactive && let Err(error) = set_terminal_title(title, finished) {
+        render_error(&error.context("failed to update terminal title"));
+    }
 }
 
 fn print_current_session_context(state: &AgentSession, show_recent: bool) -> Result<()> {
     let info = session::jsonl::session_info(state.session.path())?
         .ok_or_else(|| anyhow::anyhow!("current session metadata unavailable"))?;
-    set_terminal_title(&info.title)?;
+    reset_terminal_attention_title(&info.title);
+    set_terminal_title(&info.title, false)?;
     print_session_title(&info.title, state.color_mode, &state.colors);
     if show_recent {
         print_recent_conversation_lines(
@@ -6330,6 +6676,187 @@ mod context_pressure_tests {
             self.events.push(event);
             Ok(())
         }
+    }
+
+    fn title_test_config(config_dir: PathBuf) -> Config {
+        let mut config = test_config(config_dir);
+        config.max_context_tokens = 50_000;
+        config.base_max_context_tokens = 50_000;
+        config
+    }
+
+    fn take_terminal_title_sequences() -> Vec<String> {
+        TERMINAL_TITLE_SEQUENCES.with(|sequences| std::mem::take(&mut *sequences.borrow_mut()))
+    }
+
+    fn demo_title_state(config: &Config, cwd: PathBuf) -> AgentSession {
+        let mut state = AgentSession::new_at_cwd(config, cwd).unwrap();
+        state.set_title("Demo").unwrap();
+        take_terminal_title_sequences();
+        state
+    }
+
+    fn demo_title_sequences() -> [String; 2] {
+        [
+            "\x1b]0;Ferrum: Demo\x07".to_string(),
+            "\x1b]0;* Ferrum: Demo\x07".to_string(),
+        ]
+    }
+
+    #[test]
+    fn focused_completion_and_focus_return_stay_unstarred() {
+        let mut attention = TerminalAttentionState::new();
+        attention.configure(true);
+
+        attention.begin_turn("Demo");
+        assert!(!attention.finish_turn("Demo"));
+        assert!(!attention.starred);
+
+        attention.begin_turn("Demo");
+        attention.set_focused(false);
+        attention.set_focused(true);
+        assert!(!attention.finish_turn("Demo"));
+        assert!(!attention.starred);
+    }
+
+    #[test]
+    fn focus_loss_stars_completion_and_focus_in_clears_it() {
+        let mut attention = TerminalAttentionState::new();
+        attention.configure(true);
+        attention.begin_turn("Demo");
+        attention.set_focused(false);
+        // A model-bound ! command joins the already-open turn without resetting focus.
+        attention.reset_title("Demo");
+        assert!(!attention.focused);
+
+        assert!(attention.finish_turn("Demo"));
+        assert!(attention.starred);
+        assert_eq!(attention.set_focused(true).as_deref(), Some("Demo"));
+        assert!(!attention.starred);
+        assert!(attention.focused);
+    }
+
+    #[test]
+    fn legacy_attention_keeps_star_until_the_next_turn() {
+        let mut attention = TerminalAttentionState::new();
+        attention.configure(false);
+        attention.begin_turn("Demo");
+
+        assert!(attention.finish_turn("Demo"));
+        assert!(attention.starred);
+        assert_eq!(attention.set_focused(true), None);
+        assert!(attention.starred);
+
+        attention.begin_turn("Demo");
+        assert!(!attention.starred);
+    }
+
+    #[test]
+    fn terminal_focus_override_accepts_only_explicit_boolean_values() {
+        for value in ["1", "true", "YES", " on "] {
+            assert_eq!(parse_terminal_focus_override(value), Some(true));
+        }
+        for value in ["0", "false", "NO", " off "] {
+            assert_eq!(parse_terminal_focus_override(value), Some(false));
+        }
+        for value in ["", "maybe", "2"] {
+            assert_eq!(parse_terminal_focus_override(value), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_tracks_turn_boundaries_without_persisting() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("first".to_string(), &config, true)
+            .await
+            .unwrap();
+        state
+            .run_turn("second".to_string(), &config, true)
+            .await
+            .unwrap();
+
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(
+            take_terminal_title_sequences(),
+            vec![normal.clone(), finished.clone(), normal, finished]
+        );
+        assert_eq!(state.terminal_title, "Demo");
+        assert_eq!(
+            session::jsonl::session_info(state.session.path())
+                .unwrap()
+                .unwrap()
+                .title,
+            "Demo"
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_is_set_after_provider_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        let error = state
+            .run_turn("__ferrum_test_fail_turn__".to_string(), &config, true)
+            .await
+            .unwrap_err();
+
+        assert!(format!("{error:#}").contains("scripted turn failure"));
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(take_terminal_title_sequences(), vec![normal, finished]);
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_is_set_after_cancellation() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("__ferrum_test_abort_turn__".to_string(), &config, true)
+            .await
+            .unwrap();
+
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(take_terminal_title_sequences(), vec![normal, finished]);
+        assert_eq!(state.messages.last().unwrap().role, messages::Role::User);
+    }
+
+    #[tokio::test]
+    async fn noninteractive_turn_does_not_emit_title_sequences() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("hello".to_string(), &config, false)
+            .await
+            .unwrap();
+
+        assert!(take_terminal_title_sequences().is_empty());
+    }
+
+    #[test]
+    fn resumed_session_title_starts_without_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let state = demo_title_state(&config, temp.path().to_path_buf());
+        let path = state.session.path().clone();
+        drop(state);
+
+        let resumed =
+            AgentSession::open_session_at_cwd(&config, path, temp.path().to_path_buf()).unwrap();
+        print_current_session_context(&resumed, false).unwrap();
+
+        assert_eq!(resumed.terminal_title, "Demo");
+        assert_eq!(
+            take_terminal_title_sequences(),
+            vec!["\x1b]0;Ferrum: Demo\x07".to_string()]
+        );
     }
 
     #[test]
@@ -8885,6 +9412,7 @@ mod context_pressure_tests {
                 .title,
             "Investigate cache metrics"
         );
+        assert_eq!(state.terminal_title, "Investigate cache metrics");
 
         let session_new_path = state.session.path().clone();
         handle_command("/new Shortcut title", &mut config, &mut state).unwrap();
@@ -8896,6 +9424,7 @@ mod context_pressure_tests {
                 .title,
             "Shortcut title"
         );
+        assert_eq!(state.terminal_title, "Shortcut title");
     }
 
     #[test]
@@ -10979,15 +11508,31 @@ async fn handle_bang_command(
         &state.writable_roots,
         state.safety,
     )?;
+    if send_to_model {
+        state.begin_terminal_title_turn(true);
+    }
     let mut abort = ActiveTurnAbort::start(true);
     let token = abort.token();
     let output =
-        builtin_tools::bash::run_with_cancel(command, &state.cwd, timeout, Some(token)).await?;
+        match builtin_tools::bash::run_with_cancel(command, &state.cwd, timeout, Some(token)).await
+        {
+            Ok(output) => output,
+            Err(error) => {
+                abort.stop();
+                if send_to_model {
+                    state.finish_terminal_title_turn(true);
+                }
+                return Err(error);
+            }
+        };
     let cancelled = output.outcome == builtin_tools::bash::CommandOutcome::Cancelled;
     abort.stop();
     let rendered = render_bash_output(command, &output);
 
     if cancelled {
+        if send_to_model {
+            state.finish_terminal_title_turn(true);
+        }
         let display = terminal_text::sanitize(&rendered);
         print!("{display}");
         if !display.ends_with('\n') {
