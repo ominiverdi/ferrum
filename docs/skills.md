@@ -94,7 +94,10 @@ Run a skill:
 /skill pdf-tools
 /skill pdf-tools extract file.pdf
 /skill:pdf-tools extract file.pdf
+/pdf-tools extract file.pdf
 ```
+
+The bare `/<skill-name>` form is a shorthand for `/skill:<name>`. Built-in commands are matched first, so a skill named like a command (for example `help`) still runs `/help`; `/skills` prints a note for any skill whose name is shadowed, and `/<skill-name>` appears in Tab completion.
 
 Running a skill sends the expanded skill prompt as the next user turn and persists the resulting conversation in the JSONL session.
 

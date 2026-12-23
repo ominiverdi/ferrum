@@ -250,6 +250,11 @@ Common slash commands:
 **/skill:**NAME [ARGS]
 : Load a skill.
 
+**/**SKILL-NAME [ARGS]
+: Load a skill by name. Built-in commands take priority, so a skill named like
+  a command must use **/skill:**NAME.
+
+
 **/image** PATH
 : Attach an image.
 

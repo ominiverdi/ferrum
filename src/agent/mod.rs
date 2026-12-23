@@ -300,7 +300,7 @@ impl Completer for FerrumLineHelper {
             let start = leading_spaces + command_before.rfind('/').unwrap_or(0);
             return Ok((
                 start,
-                complete_from_words(command_before, slash_command_words()),
+                complete_from_owned_words(command_before, &self.top_level_words()),
             ));
         }
         Ok((pos, Vec::new()))
@@ -308,6 +308,21 @@ impl Completer for FerrumLineHelper {
 }
 
 impl FerrumLineHelper {
+    /// Command words offered at the start of the line: built-ins first, then
+    /// installed skills, so `/<skill-name>` completes like a command.
+    fn top_level_words(&self) -> Vec<String> {
+        let mut words = slash_command_words()
+            .iter()
+            .map(|word| (*word).to_string())
+            .collect::<Vec<_>>();
+        for word in skill_slash_words_from_names(&self.skill_names) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        words
+    }
+
     fn new(skills: &[skills::Skill], config: &Config) -> Self {
         let mut command_hints = HashMap::new();
         command_hints.insert("/image", " <path>");
@@ -397,6 +412,17 @@ fn slash_command_words() -> &'static [&'static str] {
 
 fn skill_command_words(skills: &[skills::Skill]) -> Vec<String> {
     skills.iter().map(|skill| skill.name.clone()).collect()
+}
+
+fn skill_slash_words_from_names(names: &[String]) -> Vec<String> {
+    names.iter().map(|name| format!("/{name}")).collect()
+}
+
+/// True when a skill shares its name with a built-in command, which keeps the
+/// built-in behaviour for `/<name>` and needs the explicit `/skill:<name>` form.
+fn is_shadowed_by_command(name: &str) -> bool {
+    let command = format!("/{name}");
+    slash_command_words().contains(&command.as_str())
 }
 
 fn model_command_words(config: &Config) -> Vec<String> {
@@ -1149,7 +1175,13 @@ pub async fn run_interactive(
                         }
                     }
                 }
-                if !slash_escaped && let Some((name, args)) = parse_skill_invocation(input) {
+                let skill_invocation = if slash_escaped {
+                    None
+                } else {
+                    parse_skill_invocation(input)
+                        .or_else(|| parse_bare_skill_invocation(input, &state.skills))
+                };
+                if let Some((name, args)) = skill_invocation {
                     match state.expand_skill_prompt(name, args.as_deref()) {
                         Ok(prompt) => {
                             let result = state.run_turn(prompt, config, true).await;
@@ -1622,7 +1654,7 @@ fn runtime_context(config: &Config, cwd: &Path) -> Result<String> {
 }
 
 fn default_system_prompt_template() -> &'static str {
-    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- markdown: {{markdown}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /hosts [price|cache|latency|throughput|uptime|ctx|out]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /markdown [auto|off]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
+    "You are running inside Ferrum, a Rust-native Linux coding agent.\n\nRuntime metadata:\n- ferrum_version: {{ferrum_version}}\n- provider: {{provider}}\n- model: {{model}}\n- provider_model: {{provider_model}}\n- thinking: {{thinking}}\n- cwd: {{cwd}}\n- config_dir: {{config_dir}}\n- max_context_tokens: {{max_context_tokens}}\n- mcp_enabled: {{mcp_enabled}}\n- diff_mode: {{diff_mode}}\n- markdown: {{markdown}}\n- safety: {{safety}}\n- readable_roots: {{readable_roots}}\n- writable_roots: {{writable_roots}}\n- project_config: {{project_config}}\n\nAgent behavior:\n- Be proactive. If the user asks you to investigate local state, use tools before asking for information that Ferrum can inspect.\n- Do not claim you searched something unless a tool result supports it.\n- Prefer targeted evidence over broad noisy scans. Start narrow, then widen deliberately.\n- For Linux desktop/service issues, check likely systemd user units, service files, logs, running processes, executable paths, environment/session type, and relevant config.\n- When using tools, read important files directly and cite exact paths, commands, and error messages.\n- After several tool calls, synthesize what is known, what is still unknown, and the next concrete action. Do not loop indefinitely.\n\nTool usage guidance:\n- Use read for known files.\n- Batch independent tool calls in the same turn when possible, especially file inspection commands such as ls, read, grep, and find.\n- Prefer native ls/find/grep for filesystem exploration when they fit. They are safer and avoid noisy dependency/build directories.\n- Avoid broad bash find/grep over \".\" unless needed. If using shell find/grep, prune .git, target, node_modules, and other dependency/build directories.\n- Use bash for shell commands, systemctl, journalctl, process inspection, package checks, and focused pipelines.\n- Keep bash commands focused and safe. Avoid destructive commands unless the user explicitly asked for them.\n- Keep write, edit, and shell mutation paths under the configured writable roots; ask the user to change trusted config when another root is genuinely required.\n- For long-running or background scripts, use nohup with redirected logs and verify separately when the selected execution policy permits detached work; otherwise report the policy denial.\n\nInteractive commands available to the user:\n- /help\n- /version\n- /login\n- /session\n- /session all\n- /session new [title...]\n- /session delete\n- /session info\n- /session reset\n- /clear\n- /new [title...]\n- /title [text]\n- /goal [text|clear]\n- /model [name]\n- /usage [day|week|month]\n- /perf [on|off]\n- /provider [name]\n- /hosts [price|cache|latency|throughput|uptime|ctx|out]\n- /mcp [on|off|status|list]\n- /colors [auto|on|off]\n- /palette [name]\n- /palettes\n- /thinking [off|minimal|low|medium|high|xhigh]\n- /safety [low|medium|high]\n- /diff [unified|compact|full|words|side_by_side]\n- /markdown [auto|off]\n- /skills\n- /skill <name> [args]\n- /skill:<name> [args]\n- /<skill-name> [args] (short form for an installed skill)\n- /image <path>\n- /paste-image\n- /compact\n- /quit\n- /exit\n\nShell shortcuts available to the user:\n- !<cmd>: run a shell command and send output to the model\n- !!<cmd>: run a shell command and show output only to the user\n\nThese slash commands and shell shortcuts are handled by Ferrum before user messages are sent to you. You cannot execute them by printing them; tell the user which command to run when needed."
 }
 
 fn render_system_prompt_template(template: &str, config: &Config, cwd: &Path) -> String {
@@ -6659,6 +6691,66 @@ mod context_pressure_tests {
     }
 
     #[test]
+    fn bare_skill_invocation_runs_installed_skills_by_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let skills = vec![test_skill(temp.path(), "ferrum-test")];
+
+        assert_eq!(
+            parse_bare_skill_invocation("/ferrum-test", &skills),
+            Some(("ferrum-test", None))
+        );
+        assert_eq!(
+            parse_bare_skill_invocation("/ferrum-test rewrite that", &skills),
+            Some(("ferrum-test", Some("rewrite that".to_string())))
+        );
+        assert_eq!(parse_bare_skill_invocation("/missing-skill", &skills), None);
+        assert_eq!(parse_bare_skill_invocation("ferrum-test", &skills), None);
+        assert_eq!(parse_bare_skill_invocation("/", &skills), None);
+    }
+
+    #[test]
+    fn bare_skill_invocation_never_shadows_built_in_commands() {
+        let temp = tempfile::tempdir().unwrap();
+        let skills = vec![
+            test_skill(temp.path(), "help"),
+            test_skill(temp.path(), "skill"),
+        ];
+
+        assert_eq!(parse_bare_skill_invocation("/help", &skills), None);
+        assert_eq!(
+            parse_bare_skill_invocation("/skill ferrum-test", &skills),
+            None
+        );
+        assert!(is_shadowed_by_command("help"));
+        assert!(!is_shadowed_by_command("ferrum-test"));
+    }
+
+    #[test]
+    fn completes_bare_skill_name_as_a_command() {
+        let temp = tempfile::tempdir().unwrap();
+        let helper = FerrumLineHelper::new(
+            &[test_skill(temp.path(), "ferrum-test")],
+            &test_config(temp.path().to_path_buf()),
+        );
+        let history = DefaultHistory::default();
+        let ctx = rustyline::Context::new(&history);
+
+        assert_completion(&helper, &ctx, "/ferr", "/ferrum-test");
+        assert_completion(&helper, &ctx, "/help", "/help");
+    }
+
+    fn test_skill(dir: &std::path::Path, name: &str) -> skills::Skill {
+        skills::Skill {
+            name: name.to_string(),
+            description: "test skill".to_string(),
+            path: dir.join(name).join("SKILL.md"),
+            dir: dir.join(name),
+            approved_root: dir.to_path_buf(),
+            external_allowed: false,
+        }
+    }
+
+    #[test]
     fn does_not_insert_command_hint_after_trailing_space() {
         let temp = tempfile::tempdir().unwrap();
         let palette_dir = temp.path().join("color-palettes");
@@ -10222,6 +10314,26 @@ fn parse_skill_invocation(input: &str) -> Option<(&str, Option<String>)> {
     None
 }
 
+/// Accept `/skill-name [args]` for an installed skill. Built-in commands win,
+/// and the explicit `/skill` forms are matched by `parse_skill_invocation`.
+fn parse_bare_skill_invocation<'a>(
+    input: &'a str,
+    skills: &[skills::Skill],
+) -> Option<(&'a str, Option<String>)> {
+    let rest = input.strip_prefix('/')?;
+    if rest.is_empty() || rest.starts_with('/') {
+        return None;
+    }
+    let (name, args) = split_name_args(rest);
+    if name.is_empty() || is_shadowed_by_command(name) {
+        return None;
+    }
+    skills
+        .iter()
+        .any(|skill| skill.name == name)
+        .then_some((name, args))
+}
+
 fn parse_login_provider(input: &str) -> Result<&str> {
     let mut parts = input.split_whitespace();
     let command = parts.next().unwrap_or_default();
@@ -11063,6 +11175,7 @@ fn handle_command(
             println!("  /skills               list available skills");
             println!("  /skill <name> [args]  load a skill into context");
             println!("  /skill:<name> [args]  load a skill into context");
+            println!("  /<name> [args]        short form for an installed skill");
             println!("  /model [name]         choose model or set directly");
             println!("  /login <provider>     authenticate: openai|openai-codex");
             println!("  /usage [period]       show token usage: day|week|month");
@@ -11250,6 +11363,13 @@ fn handle_command(
                         "  {}",
                         terminal_text::sanitize(&skill.path.display().to_string())
                     );
+                    if is_shadowed_by_command(&skill.name) {
+                        println!(
+                            "  /{} runs the built-in command; use /skill:{} instead",
+                            terminal_text::sanitize(&skill.name),
+                            terminal_text::sanitize(&skill.name)
+                        );
+                    }
                 }
             }
             Ok(CommandAction::Continue)
