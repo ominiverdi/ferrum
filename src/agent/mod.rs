@@ -7,6 +7,7 @@ mod loop_tests;
 pub mod messages;
 mod performance;
 mod stream_guard;
+mod terminal_attention;
 pub mod tools;
 
 use crate::{
@@ -33,8 +34,7 @@ use loop_guard::{LoopGuard, LoopGuardAction, ToolObservation};
 use performance::{ModelPerformanceTimer, TurnPerformance, TurnPerformanceRecorder};
 use rustyline::{
     Cmd, ConditionalEventHandler, Editor, Event as ReadlineEvent, EventContext, EventHandler,
-    Helper, KeyCode as ReadlineKeyCode, KeyEvent as ReadlineKeyEvent,
-    Modifiers as ReadlineModifiers, RepeatCount,
+    Helper, KeyEvent as ReadlineKeyEvent, RepeatCount,
     completion::{Completer, Pair},
     error::ReadlineError,
     highlight::Highlighter,
@@ -64,6 +64,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use stream_guard::{InterruptedResponse, StreamGuard, StreamLoop};
+use terminal_attention::{
+    TerminalAttentionInputHandler, TerminalAttentionSessionGuard, begin_turn_terminal_title,
+    finish_turn_terminal_title, reset_terminal_attention_title,
+};
 use ui_colors::{ColorPalette, ColorToken};
 
 const RECENT_CONVERSATION_LINE_LIMIT: usize = 40;
@@ -139,45 +143,6 @@ impl ConditionalEventHandler for PromptShortcutHandler {
             draft,
         });
         Some(Cmd::Interrupt)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct TerminalAttentionInputHandler;
-
-impl ConditionalEventHandler for TerminalAttentionInputHandler {
-    fn handle(
-        &self,
-        event: &ReadlineEvent,
-        _repeat: RepeatCount,
-        positive: bool,
-        _context: &EventContext<'_>,
-    ) -> Option<Cmd> {
-        if positive && readline_event_inserts_text(event) {
-            clear_terminal_attention_star();
-        }
-        // Preserve rustyline's normal behavior for every key.
-        None
-    }
-}
-
-fn readline_event_inserts_text(event: &ReadlineEvent) -> bool {
-    let ReadlineEvent::KeySeq(keys) = event else {
-        return false;
-    };
-    let [key] = keys.as_slice() else {
-        return false;
-    };
-    if key
-        .1
-        .intersects(ReadlineModifiers::CTRL | ReadlineModifiers::ALT)
-    {
-        return false;
-    }
-    match key.0 {
-        ReadlineKeyCode::Char(character) => !character.is_control(),
-        ReadlineKeyCode::BracketedPasteStart => true,
-        _ => false,
     }
 }
 
@@ -2169,106 +2134,6 @@ fn projected_request_tokens(
     let usage_projection = context_tokens_from_usage(messages)
         .map(|tokens| tokens.saturating_add(estimated_tokens_for_messages(pending_messages)));
     usage_projection.map_or(local_estimate, |tokens| tokens.max(local_estimate))
-}
-
-#[derive(Debug)]
-struct TerminalAttentionState {
-    title: String,
-    starred: bool,
-}
-
-impl TerminalAttentionState {
-    const fn new() -> Self {
-        Self {
-            title: String::new(),
-            starred: false,
-        }
-    }
-
-    fn reset_title(&mut self, title: &str) {
-        self.title = title.to_string();
-        self.starred = false;
-    }
-
-    fn begin_turn(&mut self, title: &str) {
-        self.reset_title(title);
-    }
-
-    fn finish_turn(&mut self, title: &str) {
-        self.title = title.to_string();
-        self.starred = true;
-    }
-
-    fn clear_star(&mut self) -> Option<String> {
-        if !self.starred {
-            return None;
-        }
-        self.starred = false;
-        Some(self.title.clone())
-    }
-}
-
-static TERMINAL_ATTENTION: Mutex<TerminalAttentionState> =
-    Mutex::new(TerminalAttentionState::new());
-
-fn lock_terminal_attention() -> std::sync::MutexGuard<'static, TerminalAttentionState> {
-    TERMINAL_ATTENTION
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-struct TerminalAttentionSessionGuard;
-
-impl TerminalAttentionSessionGuard {
-    fn new() -> Self {
-        lock_terminal_attention().starred = false;
-        Self
-    }
-}
-
-impl Drop for TerminalAttentionSessionGuard {
-    fn drop(&mut self) {
-        let title = {
-            let mut attention = lock_terminal_attention();
-            attention.starred = false;
-            attention.title.clone()
-        };
-        let _ = set_terminal_title(&title, false);
-    }
-}
-
-fn reset_terminal_attention_title(title: &str) {
-    lock_terminal_attention().reset_title(title);
-}
-
-fn clear_terminal_attention_star() {
-    let title = lock_terminal_attention().clear_star();
-    if let Some(title) = title {
-        update_turn_terminal_title(true, &title, false);
-    }
-}
-
-fn begin_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut bool) {
-    if !interactive {
-        return;
-    }
-    if *turn_active {
-        // A model-bound ! command joins its already-open turn.
-        lock_terminal_attention().reset_title(title);
-        return;
-    }
-    lock_terminal_attention().begin_turn(title);
-    *turn_active = true;
-    update_turn_terminal_title(true, title, false);
-}
-
-fn finish_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut bool) {
-    if !interactive {
-        return;
-    }
-    lock_terminal_attention().finish_turn(title);
-    *turn_active = false;
-    update_turn_terminal_title(true, title, true);
 }
 
 static PENDING_TERMINAL_INPUT: Mutex<String> = Mutex::new(String::new());
@@ -6557,81 +6422,6 @@ mod context_pressure_tests {
             "\x1b]0;Ferrum: Demo\x07".to_string(),
             "\x1b]0;* Ferrum: Demo\x07".to_string(),
         ]
-    }
-
-    #[test]
-    fn completed_turn_stars_title_until_text_is_inserted() {
-        let mut attention = TerminalAttentionState::new();
-        attention.begin_turn("Demo");
-        attention.finish_turn("Demo");
-
-        assert!(attention.starred);
-        assert_eq!(attention.clear_star().as_deref(), Some("Demo"));
-        assert!(!attention.starred);
-        assert_eq!(attention.clear_star(), None);
-    }
-
-    #[test]
-    fn beginning_another_turn_clears_the_previous_star() {
-        let mut attention = TerminalAttentionState::new();
-        attention.begin_turn("Demo");
-        attention.finish_turn("Demo");
-        assert!(attention.starred);
-
-        attention.begin_turn("Demo");
-
-        assert!(!attention.starred);
-    }
-
-    #[test]
-    fn readline_input_handler_accepts_only_inserted_text() {
-        assert!(readline_event_inserts_text(&ReadlineEvent::from(
-            ReadlineKeyEvent::from('x')
-        )));
-        assert!(readline_event_inserts_text(&ReadlineEvent::from(
-            ReadlineKeyEvent::from(' ')
-        )));
-        assert!(readline_event_inserts_text(&ReadlineEvent::from(
-            ReadlineKeyEvent::new('A', ReadlineModifiers::SHIFT)
-        )));
-        assert!(readline_event_inserts_text(&ReadlineEvent::from(
-            ReadlineKeyEvent(
-                ReadlineKeyCode::BracketedPasteStart,
-                ReadlineModifiers::NONE
-            )
-        )));
-
-        for event in [
-            ReadlineEvent::from(ReadlineKeyEvent::alt('x')),
-            ReadlineEvent::from(ReadlineKeyEvent::ctrl('x')),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Backspace,
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Delete,
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Left,
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Enter,
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Tab,
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::from(ReadlineKeyEvent(
-                ReadlineKeyCode::Char('\n'),
-                ReadlineModifiers::NONE,
-            )),
-            ReadlineEvent::Any,
-        ] {
-            assert!(!readline_event_inserts_text(&event), "{event:?}");
-        }
     }
 
     #[tokio::test]
