@@ -69,12 +69,14 @@ impl PtyChild {
             .current_dir(root)
             .env("FERRUM_CONFIG_DIR", root.join("config"))
             .env("FERRUM_DATA_DIR", root.join("data"))
-            .env("FERRUM_TERMINAL_FOCUS", "1")
             .env("FERRUM_OFFLINE", "1")
             .env("HOME", root.join("home"))
             .env("TERM", "xterm-256color")
             .env("NO_COLOR", "1")
             .env_remove("TMUX")
+            .env_remove("VTE_VERSION")
+            .env_remove("GNOME_TERMINAL_SCREEN")
+            .env_remove("FERRUM_TERMINAL_FOCUS")
             .env_remove("FERRUM_FAKE_SCRIPT");
         // SAFETY: each duplicated descriptor is owned by exactly one Stdio value.
         unsafe {
@@ -180,46 +182,55 @@ fn titles(output: &[u8]) -> Vec<String> {
 }
 
 #[test]
-fn real_interactive_binary_clears_completion_star_on_focus_in() {
+fn real_interactive_binary_clears_completion_star_on_text_insert() {
     let root = tempfile::tempdir().unwrap();
     let mut child = PtyChild::spawn(root.path());
     let mut output = Vec::new();
     child.wait_for(&mut output, b"ferrum> ", 0, Duration::from_secs(10));
 
-    // Finishing while focused leaves the title unstarred.
+    // Every completed interactive turn sets the star, even while focused.
     let mark = output.len();
     child.send(b"hello\r");
+    child.wait_for(&mut output, STARRED_SEQUENCE, mark, Duration::from_secs(8));
     child.wait_for(&mut output, b"ferrum> ", mark, Duration::from_secs(8));
-    child.pump(&mut output, Duration::from_millis(100));
-    let focused_titles = titles(&output[mark..]);
-    assert!(!focused_titles.iter().any(|title| title == STARRED_TITLE));
     assert!(
-        focused_titles
+        titles(&output[mark..])
             .iter()
-            .filter(|title| *title == NORMAL_TITLE)
-            .count()
-            >= 2,
-        "{focused_titles:?}"
+            .any(|title| title == STARRED_TITLE)
     );
 
-    // Focus-out during a model-bound shell command arms the completion star.
+    // Navigation and deletion keys do not clear the star.
     let mark = output.len();
-    child.send(b"!sleep 1\r");
+    child.send(b"\x1b[D");
+    child.send(b"\x7f");
     child.pump(&mut output, Duration::from_millis(200));
-    child.send(b"\x1b[O");
-    child.wait_for(&mut output, STARRED_SEQUENCE, mark, Duration::from_secs(8));
-    child.pump(&mut output, Duration::from_millis(100));
-    let unfocused_titles = titles(&output[mark..]);
-    assert!(unfocused_titles.iter().any(|title| title == STARRED_TITLE));
+    assert!(
+        !contains(&output[mark..], NORMAL_SEQUENCE),
+        "{}",
+        String::from_utf8_lossy(&output[mark..])
+    );
 
-    // Focus-in clears the star and releases the prompt without another request.
+    // The first inserted character clears it before Enter is pressed.
     let mark = output.len();
-    child.send(b"\x1b[I");
+    child.send(b"x");
     child.wait_for(&mut output, NORMAL_SEQUENCE, mark, Duration::from_secs(5));
-    child.wait_for(&mut output, b"ferrum> ", mark, Duration::from_secs(5));
-    child.pump(&mut output, Duration::from_millis(100));
-    assert_eq!(titles(&output[mark..]), [NORMAL_TITLE]);
+    assert!(
+        titles(&output[mark..])
+            .iter()
+            .any(|title| title == NORMAL_TITLE)
+    );
+    child.send(b"\x7f");
 
+    // A bracketed paste clears a star from a later turn as well.
+    let mark = output.len();
+    child.send(b"hello\r");
+    child.wait_for(&mut output, STARRED_SEQUENCE, mark, Duration::from_secs(8));
+    child.wait_for(&mut output, b"ferrum> ", mark, Duration::from_secs(8));
+    let mark = output.len();
+    child.send(b"\x1b[200~y\x1b[201~");
+    child.wait_for(&mut output, NORMAL_SEQUENCE, mark, Duration::from_secs(5));
+
+    child.send(b"\x7f");
     child.send(b"/quit\r");
     let status = child.wait_for_exit(&mut output);
     assert!(status.success(), "{}", String::from_utf8_lossy(&output));

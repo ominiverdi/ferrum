@@ -33,7 +33,8 @@ use loop_guard::{LoopGuard, LoopGuardAction, ToolObservation};
 use performance::{ModelPerformanceTimer, TurnPerformance, TurnPerformanceRecorder};
 use rustyline::{
     Cmd, ConditionalEventHandler, Editor, Event as ReadlineEvent, EventContext, EventHandler,
-    Helper, KeyEvent as ReadlineKeyEvent, RepeatCount,
+    Helper, KeyCode as ReadlineKeyCode, KeyEvent as ReadlineKeyEvent,
+    Modifiers as ReadlineModifiers, RepeatCount,
     completion::{Completer, Pair},
     error::ReadlineError,
     highlight::Highlighter,
@@ -58,7 +59,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime},
 };
@@ -138,6 +139,45 @@ impl ConditionalEventHandler for PromptShortcutHandler {
             draft,
         });
         Some(Cmd::Interrupt)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct TerminalAttentionInputHandler;
+
+impl ConditionalEventHandler for TerminalAttentionInputHandler {
+    fn handle(
+        &self,
+        event: &ReadlineEvent,
+        _repeat: RepeatCount,
+        positive: bool,
+        _context: &EventContext<'_>,
+    ) -> Option<Cmd> {
+        if positive && readline_event_inserts_text(event) {
+            clear_terminal_attention_star();
+        }
+        // Preserve rustyline's normal behavior for every key.
+        None
+    }
+}
+
+fn readline_event_inserts_text(event: &ReadlineEvent) -> bool {
+    let ReadlineEvent::KeySeq(keys) = event else {
+        return false;
+    };
+    let [key] = keys.as_slice() else {
+        return false;
+    };
+    if key
+        .1
+        .intersects(ReadlineModifiers::CTRL | ReadlineModifiers::ALT)
+    {
+        return false;
+    }
+    match key.0 {
+        ReadlineKeyCode::Char(character) => !character.is_control(),
+        ReadlineKeyCode::BracketedPasteStart => true,
+        _ => false,
     }
 }
 
@@ -1122,6 +1162,10 @@ pub async fn run_interactive(
             })),
         );
     }
+    rl.bind_sequence(
+        ReadlineEvent::Any,
+        EventHandler::Conditional(Box::new(TerminalAttentionInputHandler)),
+    );
     let history = config.history_path();
     let _ = prepare_history_file(&history);
     let _ = rl.load_history(&history);
@@ -1136,19 +1180,13 @@ pub async fn run_interactive(
         let prompt = state
             .colors
             .paint_stdout(ColorToken::Prompt, state.color_mode, "ferrum> ");
-        let readline = match wait_for_terminal_attention() {
-            TerminalAttentionWait::Ready => {
-                let pending_input = take_pending_terminal_input();
-                let mut draft = initial_draft.take().unwrap_or_default();
-                draft.left.push_str(&pending_input);
-                if draft.left.is_empty() && draft.right.is_empty() {
-                    rl.readline(&prompt)
-                } else {
-                    rl.readline_with_initial(&prompt, (&draft.left, &draft.right))
-                }
-            }
-            TerminalAttentionWait::Interrupted => Err(ReadlineError::Interrupted),
-            TerminalAttentionWait::Eof => Err(ReadlineError::Eof),
+        let pending_input = take_pending_terminal_input();
+        let mut draft = initial_draft.take().unwrap_or_default();
+        draft.left.push_str(&pending_input);
+        let readline = if draft.left.is_empty() && draft.right.is_empty() {
+            rl.readline(&prompt)
+        } else {
+            rl.readline_with_initial(&prompt, (&draft.left, &draft.right))
         };
         match readline {
             Ok(line) => {
@@ -2136,8 +2174,6 @@ fn projected_request_tokens(
 #[derive(Debug)]
 struct TerminalAttentionState {
     title: String,
-    focus_reporting: bool,
-    focused: bool,
     starred: bool,
 }
 
@@ -2145,16 +2181,8 @@ impl TerminalAttentionState {
     const fn new() -> Self {
         Self {
             title: String::new(),
-            focus_reporting: false,
-            focused: true,
             starred: false,
         }
-    }
-
-    fn configure(&mut self, focus_reporting: bool) {
-        self.focus_reporting = focus_reporting;
-        self.focused = true;
-        self.starred = false;
     }
 
     fn reset_title(&mut self, title: &str) {
@@ -2164,31 +2192,24 @@ impl TerminalAttentionState {
 
     fn begin_turn(&mut self, title: &str) {
         self.reset_title(title);
-        // Submitting interactive input proves that this terminal was focused.
-        self.focused = true;
     }
 
-    fn finish_turn(&mut self, title: &str) -> bool {
+    fn finish_turn(&mut self, title: &str) {
         self.title = title.to_string();
-        // Without focus reporting, retain the original completion notification.
-        self.starred = !self.focus_reporting || !self.focused;
-        self.starred
+        self.starred = true;
     }
 
-    fn set_focused(&mut self, focused: bool) -> Option<String> {
-        self.focused = focused;
-        if focused && self.focus_reporting && self.starred {
-            self.starred = false;
-            return Some(self.title.clone());
+    fn clear_star(&mut self) -> Option<String> {
+        if !self.starred {
+            return None;
         }
-        None
+        self.starred = false;
+        Some(self.title.clone())
     }
 }
 
 static TERMINAL_ATTENTION: Mutex<TerminalAttentionState> =
     Mutex::new(TerminalAttentionState::new());
-static TERMINAL_FOCUS_REPORTING_USERS: AtomicUsize = AtomicUsize::new(0);
-static TERMINAL_FOCUS_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 
 fn lock_terminal_attention() -> std::sync::MutexGuard<'static, TerminalAttentionState> {
     TERMINAL_ATTENTION
@@ -2196,43 +2217,11 @@ fn lock_terminal_attention() -> std::sync::MutexGuard<'static, TerminalAttention
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn parse_terminal_focus_override(value: &str) -> Option<bool> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Some(true),
-        "0" | "false" | "no" | "off" => Some(false),
-        _ => None,
-    }
-}
-
-fn terminal_focus_reporting_supported() -> bool {
-    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return false;
-    }
-    if let Some(enabled) = std::env::var("FERRUM_TERMINAL_FOCUS")
-        .ok()
-        .and_then(|value| parse_terminal_focus_override(&value))
-    {
-        return enabled;
-    }
-    if std::env::var_os("TMUX").is_some() {
-        return false;
-    }
-    let term = std::env::var("TERM")
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if term.starts_with("tmux") || term.starts_with("screen") {
-        return false;
-    }
-    // Opt in only for direct VTE sessions. Other terminals and multiplexers retain
-    // legacy behavior unless FERRUM_TERMINAL_FOCUS=1 explicitly overrides this.
-    std::env::var_os("VTE_VERSION").is_some() || std::env::var_os("GNOME_TERMINAL_SCREEN").is_some()
-}
-
 struct TerminalAttentionSessionGuard;
 
 impl TerminalAttentionSessionGuard {
     fn new() -> Self {
-        lock_terminal_attention().configure(terminal_focus_reporting_supported());
+        lock_terminal_attention().starred = false;
         Self
     }
 }
@@ -2241,12 +2230,9 @@ impl Drop for TerminalAttentionSessionGuard {
     fn drop(&mut self) {
         let title = {
             let mut attention = lock_terminal_attention();
-            attention.configure(false);
+            attention.starred = false;
             attention.title.clone()
         };
-        if TERMINAL_FOCUS_REPORTING_ENABLED.swap(false, Ordering::AcqRel) {
-            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_DISABLE);
-        }
         let _ = set_terminal_title(&title, false);
     }
 }
@@ -2255,12 +2241,19 @@ fn reset_terminal_attention_title(title: &str) {
     lock_terminal_attention().reset_title(title);
 }
 
+fn clear_terminal_attention_star() {
+    let title = lock_terminal_attention().clear_star();
+    if let Some(title) = title {
+        update_turn_terminal_title(true, &title, false);
+    }
+}
+
 fn begin_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut bool) {
     if !interactive {
         return;
     }
     if *turn_active {
-        // A model-bound ! command joins its already-open turn without resetting focus.
+        // A model-bound ! command joins its already-open turn.
         lock_terminal_attention().reset_title(title);
         return;
     }
@@ -2273,10 +2266,9 @@ fn finish_turn_terminal_title(interactive: bool, title: &str, turn_active: &mut 
     if !interactive {
         return;
     }
-    drain_terminal_focus_events();
-    let starred = lock_terminal_attention().finish_turn(title);
+    lock_terminal_attention().finish_turn(title);
     *turn_active = false;
-    update_turn_terminal_title(true, title, starred);
+    update_turn_terminal_title(true, title, true);
 }
 
 static PENDING_TERMINAL_INPUT: Mutex<String> = Mutex::new(String::new());
@@ -2311,127 +2303,6 @@ fn preserve_terminal_event(event: Event) {
     }
 }
 
-const TERMINAL_FOCUS_REPORTING_ENABLE: &str = "\x1b[?1004h";
-const TERMINAL_FOCUS_REPORTING_DISABLE: &str = "\x1b[?1004l";
-
-struct TerminalFocusReportingGuard {
-    active: bool,
-}
-
-impl TerminalFocusReportingGuard {
-    fn acquire() -> Self {
-        if !lock_terminal_attention().focus_reporting || !io::stdin().is_terminal() {
-            return Self { active: false };
-        }
-        let previous = TERMINAL_FOCUS_REPORTING_USERS.fetch_add(1, Ordering::AcqRel);
-        if previous == 0 {
-            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_ENABLE);
-            TERMINAL_FOCUS_REPORTING_ENABLED.store(true, Ordering::Release);
-        }
-        Self { active: true }
-    }
-}
-
-impl Drop for TerminalFocusReportingGuard {
-    fn drop(&mut self) {
-        if !self.active {
-            return;
-        }
-        if TERMINAL_FOCUS_REPORTING_USERS.fetch_sub(1, Ordering::AcqRel) == 1 {
-            let _ = emit_terminal_control(TERMINAL_FOCUS_REPORTING_DISABLE);
-            TERMINAL_FOCUS_REPORTING_ENABLED.store(false, Ordering::Release);
-        }
-    }
-}
-
-fn handle_terminal_focus_event(focused: bool) {
-    let cleared_title = lock_terminal_attention().set_focused(focused);
-    if let Some(title) = cleared_title {
-        update_turn_terminal_title(true, &title, false);
-    }
-}
-
-fn drain_terminal_focus_events() {
-    if !lock_terminal_attention().focus_reporting || !io::stdin().is_terminal() {
-        return;
-    }
-    while event::poll(Duration::ZERO).unwrap_or(false) {
-        match event::read() {
-            Ok(Event::FocusGained) => handle_terminal_focus_event(true),
-            Ok(Event::FocusLost) => handle_terminal_focus_event(false),
-            Ok(event) => preserve_terminal_event(event),
-            Err(_) => break,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TerminalAttentionWait {
-    Ready,
-    Interrupted,
-    Eof,
-}
-
-fn wait_for_terminal_attention() -> TerminalAttentionWait {
-    let (starred, focus_reporting, focused) = {
-        let attention = lock_terminal_attention();
-        (
-            attention.starred,
-            attention.focus_reporting,
-            attention.focused,
-        )
-    };
-    if !starred || !focus_reporting {
-        return TerminalAttentionWait::Ready;
-    }
-    if focused {
-        handle_terminal_focus_event(true);
-        return TerminalAttentionWait::Ready;
-    }
-    if !io::stdin().is_terminal() || terminal::enable_raw_mode().is_err() {
-        return TerminalAttentionWait::Ready;
-    }
-    crate::terminal_mode::keep_newline_translation();
-    let _focus_reporting = TerminalFocusReportingGuard::acquire();
-    let outcome = loop {
-        match event::read() {
-            Ok(Event::FocusGained) => {
-                handle_terminal_focus_event(true);
-                break TerminalAttentionWait::Ready;
-            }
-            Ok(Event::FocusLost) => handle_terminal_focus_event(false),
-            Ok(Event::Key(key))
-                if key.code == KeyCode::Char('c')
-                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                handle_terminal_focus_event(true);
-                break TerminalAttentionWait::Interrupted;
-            }
-            Ok(Event::Key(key))
-                if key.code == KeyCode::Char('d')
-                    && key.modifiers.contains(KeyModifiers::CONTROL) =>
-            {
-                handle_terminal_focus_event(true);
-                break TerminalAttentionWait::Eof;
-            }
-            Ok(event @ (Event::Key(_) | Event::Paste(_))) => {
-                // Input also proves focus. Preserve it for the prompt we are about to open.
-                preserve_terminal_event(event);
-                handle_terminal_focus_event(true);
-                break TerminalAttentionWait::Ready;
-            }
-            Ok(Event::Mouse(_)) => {
-                handle_terminal_focus_event(true);
-                break TerminalAttentionWait::Ready;
-            }
-            Ok(_) => {}
-            Err(_) => break TerminalAttentionWait::Ready,
-        }
-    };
-    let _ = terminal::disable_raw_mode();
-    outcome
-}
-
 struct ActiveTurnAbort {
     aborted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -2455,14 +2326,11 @@ impl ActiveTurnAbort {
         let watcher_aborted = Arc::clone(&aborted);
         let watcher_stop = Arc::clone(&stop);
         let handle = std::thread::spawn(move || {
-            let _focus_reporting = TerminalFocusReportingGuard::acquire();
             let _ = terminal::enable_raw_mode();
             crate::terminal_mode::keep_newline_translation();
             while !watcher_stop.load(Ordering::Relaxed) {
                 if event::poll(Duration::from_millis(50)).unwrap_or(false) {
                     match event::read() {
-                        Ok(Event::FocusGained) => handle_terminal_focus_event(true),
-                        Ok(Event::FocusLost) => handle_terminal_focus_event(false),
                         Ok(Event::Key(key))
                             if key.code == KeyCode::Esc
                                 || key.code == KeyCode::Char('c')
@@ -6303,18 +6171,6 @@ fn emit_terminal_title(sequence: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-fn emit_terminal_control(_sequence: &str) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(not(test))]
-fn emit_terminal_control(sequence: &str) -> Result<()> {
-    print!("{sequence}");
-    io::stdout().flush()?;
-    Ok(())
-}
-
 fn set_terminal_title(title: &str, finished: bool) -> Result<()> {
     emit_terminal_title(&terminal_title_sequence(title, finished))
 }
@@ -6704,63 +6560,77 @@ mod context_pressure_tests {
     }
 
     #[test]
-    fn focused_completion_and_focus_return_stay_unstarred() {
+    fn completed_turn_stars_title_until_text_is_inserted() {
         let mut attention = TerminalAttentionState::new();
-        attention.configure(true);
-
         attention.begin_turn("Demo");
-        assert!(!attention.finish_turn("Demo"));
+        attention.finish_turn("Demo");
+
+        assert!(attention.starred);
+        assert_eq!(attention.clear_star().as_deref(), Some("Demo"));
         assert!(!attention.starred);
+        assert_eq!(attention.clear_star(), None);
+    }
+
+    #[test]
+    fn beginning_another_turn_clears_the_previous_star() {
+        let mut attention = TerminalAttentionState::new();
+        attention.begin_turn("Demo");
+        attention.finish_turn("Demo");
+        assert!(attention.starred);
 
         attention.begin_turn("Demo");
-        attention.set_focused(false);
-        attention.set_focused(true);
-        assert!(!attention.finish_turn("Demo"));
+
         assert!(!attention.starred);
     }
 
     #[test]
-    fn focus_loss_stars_completion_and_focus_in_clears_it() {
-        let mut attention = TerminalAttentionState::new();
-        attention.configure(true);
-        attention.begin_turn("Demo");
-        attention.set_focused(false);
-        // A model-bound ! command joins the already-open turn without resetting focus.
-        attention.reset_title("Demo");
-        assert!(!attention.focused);
+    fn readline_input_handler_accepts_only_inserted_text() {
+        assert!(readline_event_inserts_text(&ReadlineEvent::from(
+            ReadlineKeyEvent::from('x')
+        )));
+        assert!(readline_event_inserts_text(&ReadlineEvent::from(
+            ReadlineKeyEvent::from(' ')
+        )));
+        assert!(readline_event_inserts_text(&ReadlineEvent::from(
+            ReadlineKeyEvent::new('A', ReadlineModifiers::SHIFT)
+        )));
+        assert!(readline_event_inserts_text(&ReadlineEvent::from(
+            ReadlineKeyEvent(
+                ReadlineKeyCode::BracketedPasteStart,
+                ReadlineModifiers::NONE
+            )
+        )));
 
-        assert!(attention.finish_turn("Demo"));
-        assert!(attention.starred);
-        assert_eq!(attention.set_focused(true).as_deref(), Some("Demo"));
-        assert!(!attention.starred);
-        assert!(attention.focused);
-    }
-
-    #[test]
-    fn legacy_attention_keeps_star_until_the_next_turn() {
-        let mut attention = TerminalAttentionState::new();
-        attention.configure(false);
-        attention.begin_turn("Demo");
-
-        assert!(attention.finish_turn("Demo"));
-        assert!(attention.starred);
-        assert_eq!(attention.set_focused(true), None);
-        assert!(attention.starred);
-
-        attention.begin_turn("Demo");
-        assert!(!attention.starred);
-    }
-
-    #[test]
-    fn terminal_focus_override_accepts_only_explicit_boolean_values() {
-        for value in ["1", "true", "YES", " on "] {
-            assert_eq!(parse_terminal_focus_override(value), Some(true));
-        }
-        for value in ["0", "false", "NO", " off "] {
-            assert_eq!(parse_terminal_focus_override(value), Some(false));
-        }
-        for value in ["", "maybe", "2"] {
-            assert_eq!(parse_terminal_focus_override(value), None);
+        for event in [
+            ReadlineEvent::from(ReadlineKeyEvent::alt('x')),
+            ReadlineEvent::from(ReadlineKeyEvent::ctrl('x')),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Backspace,
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Delete,
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Left,
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Enter,
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Tab,
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::from(ReadlineKeyEvent(
+                ReadlineKeyCode::Char('\n'),
+                ReadlineModifiers::NONE,
+            )),
+            ReadlineEvent::Any,
+        ] {
+            assert!(!readline_event_inserts_text(&event), "{event:?}");
         }
     }
 

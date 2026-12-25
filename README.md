@@ -145,15 +145,9 @@ ferrum --session port-audit --tools bash -p "compare current open ports with pri
 
 ## Terminal completion title
 
-Interactive Ferrum displays `Ferrum: <title>` as the terminal title. On direct GNOME Terminal/VTE sessions:
+Interactive Ferrum displays `Ferrum: <title>` as the terminal title. When an interactive turn finishes, the title becomes `* Ferrum: <title>`. At the next prompt, the first printable character or pasted text clears the `*`; modifier-only keys, Ctrl/Alt shortcuts, navigation keys, deletion keys, and focus changes do not.
 
-- If the tab is focused when a turn finishes, the title remains unmarked.
-- If the turn finishes while the tab is unfocused, the title becomes `* Ferrum: <title>`.
-- Focusing the tab clears the `*` and restores the prompt.
-
-This applies to successful turns, handled errors, cancellation, skills, and model-bound `!` commands. The marker is interactive-only, display-only, and is never saved in session metadata.
-
-Other terminals and tmux/screen sessions retain the previous behavior: the star appears after each handled turn and clears when the next request starts. Set `FERRUM_TERMINAL_FOCUS=0` to force that behavior or `FERRUM_TERMINAL_FOCUS=1` to opt in explicitly. The terminal must support DEC 1004 focus reporting.
+This applies to successful turns, handled errors, cancellation, skills, and model-bound `!` commands. Starting another turn also restores the unmarked title. The marker is interactive-only, display-only, and is never saved in session metadata. Non-interactive turns do not emit the completion marker.
 
 ## Minimal config
 
