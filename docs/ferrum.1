@@ -275,6 +275,14 @@ remains and provider-side caches are not deleted.
 Short alias for \f[B]/session reset\f[R], with identical durable reset
 behavior.
 .TP
+\f[B]/rewind\f[R]
+Pick a stored user prompt and rewind the conversation to the state just
+before it, restoring the prompt in the input line for editing and
+resending.
+Earlier entries stay in the session file, and rewinding can reach
+prompts from before a compaction or reset.
+Files, git state, and tool side effects are not reverted.
+.TP
 \f[B]/new\f[R] [TITLE\&...]
 Start a new session and optionally set its title.
 This is the short alias for \f[B]/session new\f[R].

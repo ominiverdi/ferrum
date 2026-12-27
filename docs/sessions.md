@@ -14,6 +14,8 @@ Entry types:
 - `message`
 - `metadata`
 - `compaction`
+- `reset`
+- `rewind`
 
 Sessions are append-oriented and human-inspectable. New session headers record `mode` as `interactive`, `print`, or `acp`. New session files are created with user-private permissions (`0600`), and Ferrum tightens existing session file permissions on open when possible. Anonymous filenames include a timestamp plus UUID entropy.
 
@@ -96,6 +98,7 @@ ferrum --title "Quick check" -p "summarize this repo"
 /session info
 /session reset
 /clear
+/rewind
 /title [text]
 /goal [text|clear]
 /new [title...]
@@ -111,6 +114,8 @@ When an interactive session is resumed with `--resume`, `--continue`, or `--sess
 `/session` opens a numbered picker containing only interactive sessions in the current directory. `/session all` also shows print, ACP, and legacy sessions, with their modes in the picker. Selecting a non-interactive or legacy session marks it interactive immediately; no model prompt is required. Up/Down move the highlight and Enter opens it, typing a number on its own opens that session directly, any other text filters session titles and details, and Esc returns to the prompt without switching. `/session delete` opens the interactive-session deletion picker. `/new` and `/session new` both start a fresh interactive session. `/new <title>` and `/session new <title>` set the new session's title before switching to it.
 
 `/session reset` keeps the current session file, identity, title, goal, and saved preferences, but archives all current conversation messages behind a durable JSONL reset boundary. `/clear` is its short alias and has identical behavior. The next request contains zero prior-conversation tokens; immutable system/runtime/tool context still applies, so the total request is not zero tokens. Reset does not delete provider-side caches, and an unchanged prefix can still produce cache hits. Pending images and process-local performance samples are cleared. `/session info` reports reset count and time, while `history_search` and `history_read` continue to expose pre-reset records as archived history.
+
+`/rewind` opens a picker of the user prompts stored in the session file. Selecting one appends a `rewind` entry with `before_id` set to that prompt entry, rewinds the active conversation to the state that was active just before that prompt was originally appended, and restores the prompt text in the input line for editing and resending. Nothing is deleted: earlier messages, compactions, and resets remain in the JSONL file, so rewinding can reach prompts from before a compaction or reset and can restore pre-compaction messages. `before_id` null or absent rewinds before the first message; the interactive picker always targets a stored prompt. Pending images and process-local performance samples are cleared. Files, git state, and tool side effects are not reverted. `/session info` counts active and archived messages from the replayed state, and `history_search` and `history_read` report `rewind` entries.
 
 Header-only and metadata-only sessions are retained so a failed start or state transition never unlinks an active file handle. `/session` hides non-interactive and old empty sessions by default, while still showing the current empty session so you can see where you are. Automatic latest-session selection skips abandoned anonymous header-only sessions. Sessions with a saved `/perf` preference remain selectable and resumable even before the first prompt.
 

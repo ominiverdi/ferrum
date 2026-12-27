@@ -203,6 +203,9 @@ Common slash commands:
 **/clear**
 : Short alias for **/session reset**, with identical durable reset behavior.
 
+**/rewind**
+: Pick a stored user prompt and rewind the conversation to the state just before it, restoring the prompt in the input line for editing and resending. Earlier entries stay in the session file, and rewinding can reach prompts from before a compaction or reset. Files, git state, and tool side effects are not reverted.
+
 **/new** [TITLE...]
 : Start a new session and optionally set its title. This is the short alias for **/session new**.
 

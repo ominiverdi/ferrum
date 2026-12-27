@@ -124,7 +124,7 @@ Ferrum is an early Linux-native Rust coding agent. This roadmap tracks shipped w
 
 ### Sessions and context
 - Improve compaction quality and summarization control.
-- Add safer session branching/fork behavior.
+- Add optional branch summaries or a session tree view beyond `/rewind`.
 - Keep JSONL schemas stable and documented.
 
 ### Skills

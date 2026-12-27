@@ -87,6 +87,12 @@ pub enum SessionEntry {
         parent_id: Option<String>,
         timestamp_ms: u64,
     },
+    Rewind {
+        id: String,
+        parent_id: Option<String>,
+        timestamp_ms: u64,
+        before_id: Option<String>,
+    },
     Metadata {
         id: String,
         parent_id: Option<String>,
@@ -418,6 +424,15 @@ impl JsonlSession {
             id: Uuid::new_v4().to_string(),
             parent_id: None,
             timestamp_ms: now_ms(),
+        })
+    }
+
+    pub fn append_rewind(&mut self, before_id: Option<&str>) -> Result<()> {
+        self.append(&SessionEntry::Rewind {
+            id: Uuid::new_v4().to_string(),
+            parent_id: None,
+            timestamp_ms: now_ms(),
+            before_id: before_id.map(str::to_string),
         })
     }
 
@@ -808,28 +823,25 @@ pub fn load_visible_history_messages_bounded(
     max_entries: usize,
     max_bytes: usize,
 ) -> Result<Vec<Message>> {
-    let mut messages = Vec::new();
-    let mut entries = 0usize;
+    let mut entries = Vec::new();
+    let mut count = 0usize;
     let mut bytes = 0usize;
     for_each_session_entry_strict(path, |_, entry| {
-        entries = entries
+        count = count
             .checked_add(1)
             .context("session history entry count overflow")?;
         let entry_bytes = serde_json::to_vec(&entry)?.len();
         bytes = bytes
             .checked_add(entry_bytes)
             .context("session history size overflow")?;
-        if entries > max_entries || bytes > max_bytes {
+        if count > max_entries || bytes > max_bytes {
             anyhow::bail!("session history exceeds ACP load limits");
         }
-        match entry {
-            SessionEntry::Message { message, .. } => messages.push(message),
-            SessionEntry::Compaction { .. } | SessionEntry::Reset { .. } => messages.clear(),
-            SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => {}
-        }
+        entries.push(entry);
         Ok(true)
     })?;
-    Ok(messages)
+    let active = active_entry_indices(&entries, entries.len());
+    Ok(replay_messages(entries, active, false))
 }
 
 pub fn validate_session_history_bounded(
@@ -855,11 +867,73 @@ pub fn validate_session_history_bounded(
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<Message>> {
-    let mut messages = Vec::new();
+    let entries = collect_session_entries(path)?;
+    let active = active_entry_indices(&entries, entries.len());
+    Ok(replay_messages(entries, active, true))
+}
+
+fn collect_session_entries(path: &Path) -> Result<Vec<SessionEntry>> {
+    let mut entries = Vec::new();
     for_each_session_entry(path, |_, entry| {
+        entries.push(entry);
+        Ok(true)
+    })?;
+    Ok(entries)
+}
+
+fn entry_id(entry: &SessionEntry) -> &str {
+    match entry {
+        SessionEntry::Header { id, .. }
+        | SessionEntry::Message { id, .. }
+        | SessionEntry::Compaction { id, .. }
+        | SessionEntry::Reset { id, .. }
+        | SessionEntry::Rewind { id, .. }
+        | SessionEntry::Metadata { id, .. } => id,
+    }
+}
+
+/// Replays the append-only ledger and returns the indices of entries that stay
+/// active. Compaction, reset, and rewind entries keep their replay effect; a
+/// rewind resolves to the state that was active right before its target entry
+/// was originally appended.
+fn active_entry_indices(entries: &[SessionEntry], prefix_len: usize) -> Vec<usize> {
+    let mut active = Vec::new();
+    for (index, entry) in entries.iter().enumerate().take(prefix_len) {
+        match entry {
+            SessionEntry::Rewind { before_id, .. } => {
+                let target_prefix = match before_id {
+                    None => 0,
+                    Some(id) => entries[..index]
+                        .iter()
+                        .position(|entry| entry_id(entry) == id.as_str())
+                        .unwrap_or(index),
+                };
+                active = active_entry_indices(entries, target_prefix);
+            }
+            SessionEntry::Message { .. }
+            | SessionEntry::Compaction { .. }
+            | SessionEntry::Reset { .. } => active.push(index),
+            SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => {}
+        }
+    }
+    active
+}
+
+fn replay_messages(
+    entries: Vec<SessionEntry>,
+    active: Vec<usize>,
+    include_compaction_summary: bool,
+) -> Vec<Message> {
+    let mut messages = Vec::new();
+    let mut active = active.into_iter().peekable();
+    for (index, entry) in entries.into_iter().enumerate() {
+        if active.peek() != Some(&index) {
+            continue;
+        }
+        active.next();
         match entry {
             SessionEntry::Message { message, .. } => messages.push(message),
-            SessionEntry::Compaction { summary, .. } => {
+            SessionEntry::Compaction { summary, .. } if include_compaction_summary => {
                 messages.clear();
                 messages.push(Message::text(
                     Role::User,
@@ -870,12 +944,48 @@ pub fn load_messages(path: &Path) -> Result<Vec<Message>> {
                     ),
                 ));
             }
-            SessionEntry::Reset { .. } => messages.clear(),
-            SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => {}
+            SessionEntry::Compaction { .. } | SessionEntry::Reset { .. } => messages.clear(),
+            SessionEntry::Header { .. }
+            | SessionEntry::Metadata { .. }
+            | SessionEntry::Rewind { .. } => {}
         }
-        Ok(true)
-    })?;
-    Ok(messages)
+    }
+    messages
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindTarget {
+    pub entry_id: String,
+    pub prompt: String,
+}
+
+/// Lists every stored user prompt in session order. Rewinding before one of
+/// them restores the conversation state that was active right before that
+/// prompt was originally appended.
+pub fn rewind_targets(path: &Path) -> Result<Vec<RewindTarget>> {
+    let entries = collect_session_entries(path)?;
+    let mut targets = Vec::new();
+    for entry in entries {
+        let SessionEntry::Message { id, message, .. } = entry else {
+            continue;
+        };
+        if !matches!(message.role, Role::User) {
+            continue;
+        }
+        let prompt = message.text_content();
+        let has_images = message
+            .content
+            .iter()
+            .any(|block| matches!(block, crate::agent::messages::ContentBlock::Image { .. }));
+        if prompt.trim().is_empty() && !has_images {
+            continue;
+        }
+        targets.push(RewindTarget {
+            entry_id: id,
+            prompt,
+        });
+    }
+    Ok(targets)
 }
 
 #[derive(Debug, Clone)]
@@ -1172,13 +1282,25 @@ fn latest_archive_boundary_line(path: &Path) -> Result<Option<usize>> {
     for_each_session_entry(path, |line_number, entry| {
         if matches!(
             entry,
-            SessionEntry::Compaction { .. } | SessionEntry::Reset { .. }
+            SessionEntry::Compaction { .. }
+                | SessionEntry::Reset { .. }
+                | SessionEntry::Rewind { .. }
         ) {
             latest = Some(line_number);
         }
         Ok(true)
     })?;
     Ok(latest)
+}
+
+fn rewind_history_text(before_id: Option<&str>) -> String {
+    match before_id {
+        Some(id) => {
+            let short = id.chars().take(8).collect::<String>();
+            format!("rewound to before message {short}")
+        }
+        None => "rewound to before the first message".to_string(),
+    }
 }
 
 fn searchable_entry_text(entry: &SessionEntry) -> Option<(&'static str, String)> {
@@ -1188,6 +1310,9 @@ fn searchable_entry_text(entry: &SessionEntry) -> Option<(&'static str, String)>
             (!text.trim().is_empty()).then_some((message_role_name(message), text))
         }
         SessionEntry::Compaction { summary, .. } => Some(("compaction", summary.clone())),
+        SessionEntry::Rewind { before_id, .. } => {
+            Some(("rewind", rewind_history_text(before_id.as_deref())))
+        }
         SessionEntry::Reset { .. } => None,
         SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => None,
     }
@@ -1199,6 +1324,9 @@ fn render_history_entry(entry: &SessionEntry) -> Option<(&'static str, String)> 
             Some((message_role_name(message), message_history_text(message)))
         }
         SessionEntry::Compaction { summary, .. } => Some(("compaction", summary.clone())),
+        SessionEntry::Rewind { before_id, .. } => {
+            Some(("rewind", rewind_history_text(before_id.as_deref())))
+        }
         SessionEntry::Reset { .. } => Some(("reset", "prior conversation archived".to_string())),
         SessionEntry::Header { .. } | SessionEntry::Metadata { .. } => None,
     }
@@ -1391,15 +1519,50 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
     let mut explicit_perf_enabled = None;
     let mut explicit_goal = None;
     let mut explicit_mode = None;
-    let mut total_message_count = 0usize;
-    let mut visible_message_count = 0usize;
-    let mut archived_message_count = 0usize;
     let mut compaction_count = 0usize;
     let mut last_compaction_timestamp_ms = None;
     let mut reset_count = 0usize;
     let mut last_reset_timestamp_ms = None;
 
+    let mut entries = Vec::new();
     for_each_session_entry_with_diagnostics(path, diagnose, false, |_, entry| {
+        entries.push(entry);
+        Ok(true)
+    })?;
+
+    let total_message_count = entries
+        .iter()
+        .filter(|entry| matches!(entry, SessionEntry::Message { .. }))
+        .count();
+    let mut visible_message_count = 0usize;
+    let mut live_message_entries = 0usize;
+    let mut active = active_entry_indices(&entries, entries.len())
+        .into_iter()
+        .peekable();
+    for (index, entry) in entries.iter().enumerate() {
+        if active.peek() != Some(&index) {
+            continue;
+        }
+        active.next();
+        match entry {
+            SessionEntry::Message { .. } => {
+                visible_message_count += 1;
+                live_message_entries += 1;
+            }
+            SessionEntry::Compaction { .. } => {
+                visible_message_count = 1;
+                live_message_entries = 0;
+            }
+            SessionEntry::Reset { .. } => {
+                visible_message_count = 0;
+                live_message_entries = 0;
+            }
+            _ => {}
+        }
+    }
+    let archived_message_count = total_message_count - live_message_entries;
+
+    for entry in entries {
         match entry {
             SessionEntry::Header {
                 id: header_id,
@@ -1432,8 +1595,6 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 cwd = header_cwd;
             }
             SessionEntry::Message { message, .. } => {
-                total_message_count += 1;
-                visible_message_count += 1;
                 if inferred_title.is_none() && matches!(message.role, Role::User) {
                     let text = message.text_content();
                     if !text.trim().is_empty() {
@@ -1520,20 +1681,16 @@ fn session_info_with_diagnostics(path: &Path, diagnose: bool) -> Result<Option<S
                 }
             }
             SessionEntry::Compaction { timestamp_ms, .. } => {
-                archived_message_count = total_message_count;
-                visible_message_count = 1;
                 compaction_count += 1;
                 last_compaction_timestamp_ms = Some(timestamp_ms);
             }
             SessionEntry::Reset { timestamp_ms, .. } => {
-                archived_message_count = total_message_count;
-                visible_message_count = 0;
                 reset_count += 1;
                 last_reset_timestamp_ms = Some(timestamp_ms);
             }
+            SessionEntry::Rewind { .. } => {}
         }
-        Ok(true)
-    })?;
+    }
 
     let Some(id) = id else {
         return Ok(None);
@@ -2214,6 +2371,218 @@ mod tests {
         assert_eq!(info.archived_message_count, 1);
         assert_eq!(info.compaction_count, 1);
         assert!(info.last_compaction_timestamp_ms.is_some());
+    }
+
+    fn create_test_session(temp: &tempfile::TempDir) -> JsonlSession {
+        JsonlSession::create(
+            temp.path().to_path_buf(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn message_entry_ids(path: &Path) -> Vec<String> {
+        let mut ids = Vec::new();
+        for_each_session_entry(path, |_, entry| {
+            if let SessionEntry::Message { id, .. } = entry {
+                ids.push(id);
+            }
+            Ok(true)
+        })
+        .unwrap();
+        ids
+    }
+
+    #[test]
+    fn rewind_drops_messages_from_target_and_replays_new_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        for message in [
+            Message::text(Role::User, "first"),
+            Message::text(Role::Assistant, "reply one"),
+            Message::text(Role::User, "second"),
+            Message::text(Role::Assistant, "reply two"),
+        ] {
+            session.append_message(&message).unwrap();
+        }
+        let ids = message_entry_ids(session.path());
+
+        session.append_rewind(Some(&ids[2])).unwrap();
+
+        let messages = load_messages(session.path()).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text_content(), "first");
+        assert_eq!(messages[1].text_content(), "reply one");
+        let bounded =
+            load_visible_history_messages_bounded(session.path(), 100, 1024 * 1024).unwrap();
+        assert_eq!(bounded.len(), 2);
+
+        session
+            .append_message(&Message::text(Role::User, "third"))
+            .unwrap();
+        let messages = load_messages(session.path()).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[2].text_content(), "third");
+    }
+
+    #[test]
+    fn rewind_before_first_message_clears_active_messages() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        session
+            .append_message(&Message::text(Role::User, "first"))
+            .unwrap();
+        session
+            .append_message(&Message::text(Role::Assistant, "reply"))
+            .unwrap();
+
+        session.append_rewind(None).unwrap();
+
+        assert!(load_messages(session.path()).unwrap().is_empty());
+        session
+            .append_message(&Message::text(Role::User, "fresh"))
+            .unwrap();
+        let messages = load_messages(session.path()).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text_content(), "fresh");
+    }
+
+    #[test]
+    fn rewind_across_compaction_restores_pre_compaction_messages() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        session
+            .append_message(&Message::text(Role::User, "first"))
+            .unwrap();
+        session
+            .append_message(&Message::text(Role::Assistant, "reply one"))
+            .unwrap();
+        let ids = message_entry_ids(session.path());
+        session.append_compaction("summary checkpoint").unwrap();
+        session
+            .append_message(&Message::text(Role::User, "second"))
+            .unwrap();
+
+        session.append_rewind(Some(&ids[1])).unwrap();
+
+        let messages = load_messages(session.path()).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text_content(), "first");
+        assert!(!messages[0].text_content().contains("summary checkpoint"));
+    }
+
+    #[test]
+    fn rewind_to_unknown_entry_is_ignored() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        session
+            .append_message(&Message::text(Role::User, "first"))
+            .unwrap();
+        session
+            .append_message(&Message::text(Role::Assistant, "reply"))
+            .unwrap();
+
+        session.append_rewind(Some("missing-entry-id")).unwrap();
+
+        assert_eq!(load_messages(session.path()).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn chained_rewinds_resolve_prefix_states() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        for message in [
+            Message::text(Role::User, "first"),
+            Message::text(Role::Assistant, "reply one"),
+            Message::text(Role::User, "second"),
+        ] {
+            session.append_message(&message).unwrap();
+        }
+        let ids = message_entry_ids(session.path());
+
+        session.append_rewind(Some(&ids[2])).unwrap();
+        assert_eq!(load_messages(session.path()).unwrap().len(), 2);
+        session.append_rewind(Some(&ids[0])).unwrap();
+        assert!(load_messages(session.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn rewind_targets_lists_stored_user_prompts() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        for message in [
+            Message::text(Role::User, "first prompt"),
+            Message::text(Role::Assistant, "reply"),
+            Message::text(Role::User, "second prompt"),
+        ] {
+            session.append_message(&message).unwrap();
+        }
+        let ids = message_entry_ids(session.path());
+        session.append_reset().unwrap();
+        session
+            .append_message(&Message::text(Role::User, "after reset"))
+            .unwrap();
+
+        let targets = rewind_targets(session.path()).unwrap();
+        assert_eq!(targets.len(), 3);
+        assert_eq!(targets[0].entry_id, ids[0]);
+        assert_eq!(targets[0].prompt, "first prompt");
+        assert_eq!(targets[1].entry_id, ids[2]);
+        assert_eq!(targets[1].prompt, "second prompt");
+        assert_eq!(targets[2].prompt, "after reset");
+    }
+
+    #[test]
+    fn session_info_counts_after_rewind() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        for message in [
+            Message::text(Role::User, "first"),
+            Message::text(Role::Assistant, "reply"),
+            Message::text(Role::User, "second"),
+        ] {
+            session.append_message(&message).unwrap();
+        }
+        let ids = message_entry_ids(session.path());
+
+        session.append_rewind(Some(&ids[2])).unwrap();
+
+        let info = session_info(session.path()).unwrap().unwrap();
+        assert_eq!(info.message_count, 2);
+        assert_eq!(info.archived_message_count, 1);
+    }
+
+    #[test]
+    fn history_reports_rewind_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut session = create_test_session(&temp);
+        session
+            .append_message(&Message::text(Role::User, "kept"))
+            .unwrap();
+        session
+            .append_message(&Message::text(Role::User, "dropped"))
+            .unwrap();
+        let ids = message_entry_ids(session.path());
+        session.append_rewind(Some(&ids[1])).unwrap();
+
+        let history = read_history(session.path(), 1, 100).unwrap();
+        assert!(history.contains("rewind:\n  rewound to before message"));
+        let search = search_history(
+            session.path(),
+            HistorySearchOptions {
+                query: "rewound".to_string(),
+                literal: true,
+                ignore_case: true,
+                limit: 10,
+            },
+        )
+        .unwrap();
+        assert!(search.contains("active rewind:"));
     }
 
     fn message_text(message: &Message) -> &str {
