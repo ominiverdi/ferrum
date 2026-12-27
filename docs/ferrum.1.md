@@ -72,6 +72,19 @@ session this way marks it interactive.
 
 : Use **--continue** as an alias for continuing the latest interactive session for the current directory.
 
+# TERMINAL COMPLETION TITLE
+
+Interactive Ferrum displays `Ferrum: <title>` as the terminal title. When an
+interactive turn finishes, the title becomes `* Ferrum: <title>`. At the next
+prompt, the first printable character or pasted text clears the `*`;
+modifier-only keys, Ctrl/Alt shortcuts, navigation keys, deletion keys, and
+focus changes do not.
+
+This applies to successful turns, handled errors, cancellation, skills, and
+model-bound **!** commands. Starting another turn also restores the unmarked
+title. The marker is interactive-only, display-only, and is never saved in
+session metadata. Non-interactive turns do not emit the completion marker.
+
 # OPTIONS
 
 **-p**, **--print** [PROMPT]

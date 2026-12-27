@@ -7,6 +7,7 @@ mod loop_tests;
 pub mod messages;
 mod performance;
 mod stream_guard;
+mod terminal_attention;
 pub mod tools;
 
 use crate::{
@@ -63,6 +64,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use stream_guard::{InterruptedResponse, StreamGuard, StreamLoop};
+use terminal_attention::{
+    TerminalAttentionInputHandler, TerminalAttentionSessionGuard, begin_turn_terminal_title,
+    finish_turn_terminal_title, reset_terminal_attention_title,
+};
 use ui_colors::{ColorPalette, ColorToken};
 
 const RECENT_CONVERSATION_LINE_LIMIT: usize = 40;
@@ -1099,6 +1104,7 @@ pub async fn run_interactive(
     }
     println!("Ferrum interactive. /help for commands.");
     print_current_session_context(&state, show_resume_tail)?;
+    let _terminal_attention_guard = TerminalAttentionSessionGuard::new();
 
     let mut rl = Editor::<FerrumLineHelper, DefaultHistory>::new()?;
     rl.set_helper(Some(FerrumLineHelper::new(&state.skills, config)));
@@ -1121,6 +1127,10 @@ pub async fn run_interactive(
             })),
         );
     }
+    rl.bind_sequence(
+        ReadlineEvent::Any,
+        EventHandler::Conditional(Box::new(TerminalAttentionInputHandler)),
+    );
     let history = config.history_path();
     let _ = prepare_history_file(&history);
     let _ = rl.load_history(&history);
@@ -3236,6 +3246,8 @@ fn readable_roots_with_skills(
 
 pub(crate) struct AgentSession {
     session: session::JsonlSession,
+    terminal_title: String,
+    terminal_turn_active: bool,
     messages: Vec<messages::Message>,
     skills: Vec<skills::Skill>,
     cwd: std::path::PathBuf,
@@ -3320,6 +3332,8 @@ impl AgentSession {
         let cache_diagnostic_scope = cache_diagnostic_scope(session.path());
         Ok(Self {
             session,
+            terminal_title: "(empty session)".to_string(),
+            terminal_turn_active: false,
             messages,
             skills,
             cwd,
@@ -3471,6 +3485,10 @@ impl AgentSession {
         }
         let session = session::JsonlSession::open(path.clone())?;
         let info = session::jsonl::session_info(&path)?;
+        let terminal_title = info
+            .as_ref()
+            .map(|info| info.title.clone())
+            .unwrap_or_else(|| "(empty session)".to_string());
         let perf_enabled = info
             .as_ref()
             .and_then(|info| info.perf_enabled)
@@ -3505,6 +3523,8 @@ impl AgentSession {
         let cache_diagnostic_scope = cache_diagnostic_scope(session.path());
         Ok(Self {
             session,
+            terminal_title,
+            terminal_turn_active: false,
             messages,
             skills,
             cwd,
@@ -3535,7 +3555,18 @@ impl AgentSession {
         Ok(())
     }
 
+    fn begin_terminal_title_turn(&mut self, interactive: bool) {
+        let title = self.terminal_title.clone();
+        begin_turn_terminal_title(interactive, &title, &mut self.terminal_turn_active);
+    }
+
+    fn finish_terminal_title_turn(&mut self, interactive: bool) {
+        let title = self.terminal_title.clone();
+        finish_turn_terminal_title(interactive, &title, &mut self.terminal_turn_active);
+    }
+
     async fn run_turn(&mut self, prompt: String, config: &Config, interactive: bool) -> Result<()> {
+        self.begin_terminal_title_turn(interactive);
         let mut options = TurnOptions::terminal(interactive);
         if self.perf_enabled {
             options.stream_responses = true;
@@ -3547,9 +3578,11 @@ impl AgentSession {
             self.diff_mode,
             self.markdown,
         );
-        let outcome = self
+        let result = self
             .run_turn_with_events(prompt, config, options, &mut sink)
-            .await?;
+            .await;
+        self.finish_terminal_title_turn(interactive);
+        let outcome = result?;
         if self.perf_enabled
             && matches!(outcome, TurnOutcome::Completed)
             && let Some(performance) = &self.last_performance
@@ -5088,7 +5121,9 @@ impl AgentSession {
             anyhow::bail!("session title must not be empty");
         }
         self.session.append_title(title)?;
-        set_terminal_title(title)
+        self.terminal_title = title.to_string();
+        reset_terminal_attention_title(title);
+        set_terminal_title(title, false)
     }
 
     fn visible_sessions(
@@ -5164,6 +5199,7 @@ impl AgentSession {
         }
         if let Some(title) = title.map(str::trim).filter(|title| !title.is_empty()) {
             next.session.append_title(title)?;
+            next.terminal_title = title.to_string();
         }
         self.checkpoint_session()?;
         println!("started new session {}", next.session.path().display());
@@ -5973,17 +6009,48 @@ fn print_session_title(title: &str, color_mode: ColorMode, colors: &ColorPalette
     render_hr(color_mode, colors);
 }
 
-fn set_terminal_title(title: &str) -> Result<()> {
+fn terminal_title_sequence(title: &str, finished: bool) -> String {
     let title = terminal_text::sanitize_title(title);
-    print!("\x1b]0;Ferrum: {title}\x07");
+    let marker = if finished { "* " } else { "" };
+    format!("\x1b]0;{marker}Ferrum: {title}\x07")
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static TERMINAL_TITLE_SEQUENCES: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn emit_terminal_title(sequence: &str) -> Result<()> {
+    TERMINAL_TITLE_SEQUENCES.with(|sequences| {
+        sequences.borrow_mut().push(sequence.to_string());
+    });
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn emit_terminal_title(sequence: &str) -> Result<()> {
+    print!("{sequence}");
     io::stdout().flush()?;
     Ok(())
+}
+
+fn set_terminal_title(title: &str, finished: bool) -> Result<()> {
+    emit_terminal_title(&terminal_title_sequence(title, finished))
+}
+
+fn update_turn_terminal_title(interactive: bool, title: &str, finished: bool) {
+    if interactive && let Err(error) = set_terminal_title(title, finished) {
+        render_error(&error.context("failed to update terminal title"));
+    }
 }
 
 fn print_current_session_context(state: &AgentSession, show_recent: bool) -> Result<()> {
     let info = session::jsonl::session_info(state.session.path())?
         .ok_or_else(|| anyhow::anyhow!("current session metadata unavailable"))?;
-    set_terminal_title(&info.title)?;
+    reset_terminal_attention_title(&info.title);
+    set_terminal_title(&info.title, false)?;
     print_session_title(&info.title, state.color_mode, &state.colors);
     if show_recent {
         print_recent_conversation_lines(
@@ -6330,6 +6397,126 @@ mod context_pressure_tests {
             self.events.push(event);
             Ok(())
         }
+    }
+
+    fn title_test_config(config_dir: PathBuf) -> Config {
+        let mut config = test_config(config_dir);
+        config.max_context_tokens = 50_000;
+        config.base_max_context_tokens = 50_000;
+        config
+    }
+
+    fn take_terminal_title_sequences() -> Vec<String> {
+        TERMINAL_TITLE_SEQUENCES.with(|sequences| std::mem::take(&mut *sequences.borrow_mut()))
+    }
+
+    fn demo_title_state(config: &Config, cwd: PathBuf) -> AgentSession {
+        let mut state = AgentSession::new_at_cwd(config, cwd).unwrap();
+        state.set_title("Demo").unwrap();
+        take_terminal_title_sequences();
+        state
+    }
+
+    fn demo_title_sequences() -> [String; 2] {
+        [
+            "\x1b]0;Ferrum: Demo\x07".to_string(),
+            "\x1b]0;* Ferrum: Demo\x07".to_string(),
+        ]
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_tracks_turn_boundaries_without_persisting() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("first".to_string(), &config, true)
+            .await
+            .unwrap();
+        state
+            .run_turn("second".to_string(), &config, true)
+            .await
+            .unwrap();
+
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(
+            take_terminal_title_sequences(),
+            vec![normal.clone(), finished.clone(), normal, finished]
+        );
+        assert_eq!(state.terminal_title, "Demo");
+        assert_eq!(
+            session::jsonl::session_info(state.session.path())
+                .unwrap()
+                .unwrap()
+                .title,
+            "Demo"
+        );
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_is_set_after_provider_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        let error = state
+            .run_turn("__ferrum_test_fail_turn__".to_string(), &config, true)
+            .await
+            .unwrap_err();
+
+        assert!(format!("{error:#}").contains("scripted turn failure"));
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(take_terminal_title_sequences(), vec![normal, finished]);
+    }
+
+    #[tokio::test]
+    async fn interactive_title_marker_is_set_after_cancellation() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("__ferrum_test_abort_turn__".to_string(), &config, true)
+            .await
+            .unwrap();
+
+        let [normal, finished] = demo_title_sequences();
+        assert_eq!(take_terminal_title_sequences(), vec![normal, finished]);
+        assert_eq!(state.messages.last().unwrap().role, messages::Role::User);
+    }
+
+    #[tokio::test]
+    async fn noninteractive_turn_does_not_emit_title_sequences() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let mut state = demo_title_state(&config, temp.path().to_path_buf());
+
+        state
+            .run_turn("hello".to_string(), &config, false)
+            .await
+            .unwrap();
+
+        assert!(take_terminal_title_sequences().is_empty());
+    }
+
+    #[test]
+    fn resumed_session_title_starts_without_marker() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = title_test_config(temp.path().to_path_buf());
+        let state = demo_title_state(&config, temp.path().to_path_buf());
+        let path = state.session.path().clone();
+        drop(state);
+
+        let resumed =
+            AgentSession::open_session_at_cwd(&config, path, temp.path().to_path_buf()).unwrap();
+        print_current_session_context(&resumed, false).unwrap();
+
+        assert_eq!(resumed.terminal_title, "Demo");
+        assert_eq!(
+            take_terminal_title_sequences(),
+            vec!["\x1b]0;Ferrum: Demo\x07".to_string()]
+        );
     }
 
     #[test]
@@ -8885,6 +9072,7 @@ mod context_pressure_tests {
                 .title,
             "Investigate cache metrics"
         );
+        assert_eq!(state.terminal_title, "Investigate cache metrics");
 
         let session_new_path = state.session.path().clone();
         handle_command("/new Shortcut title", &mut config, &mut state).unwrap();
@@ -8896,6 +9084,7 @@ mod context_pressure_tests {
                 .title,
             "Shortcut title"
         );
+        assert_eq!(state.terminal_title, "Shortcut title");
     }
 
     #[test]
@@ -10979,15 +11168,31 @@ async fn handle_bang_command(
         &state.writable_roots,
         state.safety,
     )?;
+    if send_to_model {
+        state.begin_terminal_title_turn(true);
+    }
     let mut abort = ActiveTurnAbort::start(true);
     let token = abort.token();
     let output =
-        builtin_tools::bash::run_with_cancel(command, &state.cwd, timeout, Some(token)).await?;
+        match builtin_tools::bash::run_with_cancel(command, &state.cwd, timeout, Some(token)).await
+        {
+            Ok(output) => output,
+            Err(error) => {
+                abort.stop();
+                if send_to_model {
+                    state.finish_terminal_title_turn(true);
+                }
+                return Err(error);
+            }
+        };
     let cancelled = output.outcome == builtin_tools::bash::CommandOutcome::Cancelled;
     abort.stop();
     let rendered = render_bash_output(command, &output);
 
     if cancelled {
+        if send_to_model {
+            state.finish_terminal_title_turn(true);
+        }
         let display = terminal_text::sanitize(&rendered);
         print!("{display}");
         if !display.ends_with('\n') {

@@ -143,6 +143,12 @@ ferrum --session port-audit --tools bash -p "compare current open ports with pri
 
 `--session NAME -p ...` creates `NAME.jsonl` on first use and resumes it on later runs. In interactive mode, `--session REF` opens an existing session by JSONL path or id prefix. See [`docs/sessions.md`](docs/sessions.md).
 
+## Terminal completion title
+
+Interactive Ferrum displays `Ferrum: <title>` as the terminal title. When an interactive turn finishes, the title becomes `* Ferrum: <title>`. At the next prompt, the first printable character or pasted text clears the `*`; modifier-only keys, Ctrl/Alt shortcuts, navigation keys, deletion keys, and focus changes do not.
+
+This applies to successful turns, handled errors, cancellation, skills, and model-bound `!` commands. Starting another turn also restores the unmarked title. The marker is interactive-only, display-only, and is never saved in session metadata. Non-interactive turns do not emit the completion marker.
+
 ## Minimal config
 
 Ferrum reads user configuration from `~/.config/ferrum/config.toml`. This is an example starting point; adjust the provider, model, and context budget for your account and backend. A project may add a restrictive `.ferrum/config.toml` for tool, root, skill, MCP, safety, and turn-limit policy; it cannot change providers or authentication. See [`docs/config.md`](docs/config.md).

@@ -79,6 +79,14 @@ impl Provider for FakeProvider {
                 return Ok(ProviderResponse::message(show_image_response(messages)));
             }
             #[cfg(test)]
+            if last_user == "__ferrum_test_fail_turn__" {
+                anyhow::bail!("scripted turn failure");
+            }
+            #[cfg(test)]
+            if last_user == "__ferrum_test_abort_turn__" {
+                anyhow::bail!("aborted");
+            }
+            #[cfg(test)]
             if last_user == "__ferrum_test_event_stream__" {
                 return Ok(ProviderResponse::message(Message {
                     role: Role::Assistant,
